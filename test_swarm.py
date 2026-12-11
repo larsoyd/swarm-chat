@@ -420,6 +420,8 @@ class TestEmotes(unittest.TestCase):
             self.assertIn(code, codes)
             self.assertRegex(codes[code][0], r"^https://cdn\.(7tv\.app|frankerfacez\.com)/emote/")
             self.assertFalse(codes[code][1], f"{code} is not zero width")
+        text = "LULW Susge WICKED modCheck catKISS Erm Copium"
+        self.assertEqual([p for p, hit in self.em.tokenize(text, codes) if hit], text.split())
 
     def test_fit_keeps_every_frame(self):
         from PIL import Image

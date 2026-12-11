@@ -75,7 +75,13 @@ EXTRA = {"catJAM": ["https://cdn.7tv.app/emote/01F6MQ33FG000FFJ97ZB8MWV52/2x.web
          "pepeJAM": ["https://cdn.7tv.app/emote/01EZY967K0000CYST6006V20T8/2x.webp", False],
          "HUH": ["https://cdn.7tv.app/emote/01FKKW7C1G0008TM5NY9QEFEDW/2x.webp", False],
          "widepeepoHappy": ["https://cdn.frankerfacez.com/emote/270930/2", False],
-         "Kapp": ["https://cdn.frankerfacez.com/emote/218860/2", False]}
+         "Kapp": ["https://cdn.frankerfacez.com/emote/218860/2", False],
+         "Susge": ["https://cdn.7tv.app/emote/01F6S7PENR0008HT14D95H43BY/2x.webp", False],
+         "WICKED": ["https://cdn.7tv.app/emote/01F6NM2T080003C6R1CKK0T0P2/2x.webp", False],
+         "modCheck": ["https://cdn.7tv.app/emote/01F6FTE8B80008E39HFFQJ7MWS/2x.webp", False],
+         "catKISS": ["https://cdn.7tv.app/emote/01F5VW2TKR0003RCV2Z6JBHCST/2x.webp", False],
+         "Erm": ["https://cdn.7tv.app/emote/01GNG5CGM000043VNACR8SMB6D/2x.webp", False],
+         "Copium": ["https://cdn.7tv.app/emote/01GSFT5JZG000EFDS656AETJY7/2x.webp", False]}
 
 
 BADGES = {
