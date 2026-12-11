@@ -32,11 +32,28 @@ Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Type: files; Name: "{app}\swarm"
 
 [Code]
+function ClaudeFound(): Boolean;
+var
+  Path: String;
+begin
+  Path := GetEnv('PATH');
+  Result := (FileSearch('claude.exe', Path) <> '') or (FileSearch('claude.cmd', Path) <> '')
+    or FileExists(ExpandConstant('{%USERPROFILE}\.local\bin\claude.exe'))
+    or DirExists(ExpandConstant('{%USERPROFILE}\.claude'));
+end;
+
 function InitializeSetup(): Boolean;
 begin
   // a git checkout in the skills folder belongs to the user, never install over it
   Result := not DirExists(ExpandConstant('{%USERPROFILE}\.claude\skills\swarm-chat\.git'));
-  if not Result then
+  if not Result then begin
     SuppressibleMsgBox('swarm-chat is already a git checkout in your skills folder. Update it with git pull instead.',
       mbError, MB_OK, IDOK);
+    Exit;
+  end;
+  Log('claude code found=' + IntToStr(Ord(ClaudeFound())));
+  if not ClaudeFound() then
+    Result := SuppressibleMsgBox('Claude Code was not found. swarm-chat is a Claude Code skill and needs it to run.'
+      + #13#10#13#10 + 'Install Claude Code from https://code.claude.com/docs/en/setup'
+      + #13#10#13#10 + 'Install swarm-chat anyway?', mbConfirmation, MB_YESNO, IDYES) = IDYES;
 end;
