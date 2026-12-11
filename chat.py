@@ -37,6 +37,15 @@ def clock(ts):
     return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} "
 
 
+def icons():
+    # windows would squash the icon to 16 and 32 px itself and lose the eyes, so it gets exact sizes
+    if not lib.WINDOWS:
+        return [tk.PhotoImage(file=emotes.BADGE_DIR / f"clanker-default-{px}.png") for px in (72, 36)]
+    from PIL import Image, ImageTk
+    with Image.open(emotes.BADGE_DIR / "clanker-default-72.png") as im:
+        return [ImageTk.PhotoImage(im.convert("RGBA").resize((px, px), Image.LANCZOS)) for px in (32, 16)]
+
+
 def log(msg):
     print(f"[chat] {msg}", file=sys.stderr, flush=True)
 
@@ -196,9 +205,9 @@ class Chat:
         self.size = self.base = a.font_size
         self.tk = root = tk.Tk(className="swarm-chat")
         root.geometry(a.geometry or "720x680")
-        self.icons = [tk.PhotoImage(file=emotes.BADGE_DIR / f"clanker-default-{px}.png") for px in (72, 36)]
+        self.icons = icons()
         root.iconphoto(True, *self.icons)
-        log("icon badge=clanker-default sizes=72,36")
+        log(f"icon badge=clanker-default sizes={','.join(str(i.width()) for i in self.icons)}")
         root.configure(bg=WINDOW)
         self.font = tkfont.Font(family=FAMILY, size=self.size)
         self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")

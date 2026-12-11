@@ -69,7 +69,7 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 - Claude Code, for the skill. On Windows, Git for Windows is recommended: the manager's watcher loop is Bash
 - Works in Claude Code in a terminal and in Claude Desktop's Code tab (local sessions). Cloud and Cowork sessions
   do not load personal skills. No Claude Code yet? Install it from [the setup page](https://code.claude.com/docs/en/setup)
-- For the tests: `Xvfb`, `xdotool` and ImageMagick (`import`). On Windows only Python and Pillow
+- For the tests: `Xvfb`, `xdotool`, `xprop` and ImageMagick (`import`). On Windows only Python and Pillow
 
 ## Layout
 

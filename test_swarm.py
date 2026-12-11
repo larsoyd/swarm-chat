@@ -644,7 +644,8 @@ class TestWindowLife(unittest.TestCase):
 
     def test_window_icon_set(self):
         self.start()
-        self.assertIn("[chat] icon badge=clanker-default sizes=72,36", self.log.read_text(errors="replace"))
+        sizes = "32,16" if swarmlib.WINDOWS else "72,36"
+        self.assertIn(f"[chat] icon badge=clanker-default sizes={sizes}", self.log.read_text(errors="replace"))
 
     def test_clanker_badge_loads_from_disk(self):
         self.start()
@@ -828,8 +829,8 @@ class TestWindow(unittest.TestCase):
         want = []
         for px in (72, 36):
             with Image.open(HERE / "badges" / f"clanker-default-{px}.png") as im:
-                rgba = im.convert("RGBA").getdata()
-            want += [px, px] + [a << 24 | r << 16 | g << 8 | b for r, g, b, a in rgba]
+                raw = im.convert("RGBA").tobytes()
+            want += [px, px] + [raw[i + 3] << 24 | raw[i] << 16 | raw[i + 1] << 8 | raw[i + 2] for i in range(0, len(raw), 4)]
         self.assertEqual((len(vals), vals[:2], vals[2 + 72 * 72:4 + 72 * 72]), (len(want), [72, 72], [36, 36]))
         self.assertEqual(vals, want, "icon pixels differ from the clanker-default badge")
 
