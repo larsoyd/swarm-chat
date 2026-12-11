@@ -1,0 +1,109 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  workflow_call:
+    inputs:
+      tag:
+        description: release tag such as v1.2.3, empty for a dev build
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  PYTHON: "3.14"
+  PILLOW: "13.0.0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON }}
+      - name: Install test tools
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick fonts-liberation
+          python -m pip install "pillow==$PILLOW" ruff==0.17.6
+      - name: Lint
+        run: ruff check --isolated --select E9,F .
+      - name: Tests
+        timeout-minutes: 10
+        run: python test_swarm.py -v
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SWARM_ROOT: ${{ github.workspace }}\rooms
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON }}
+      - name: Install build tools
+        timeout-minutes: 5
+        run: python -m pip install "pillow==$env:PILLOW" pyinstaller==6.22.3
+      - name: Tests from source
+        timeout-minutes: 10
+        run: python test_swarm.py -v
+      - name: Build exe and installer
+        timeout-minutes: 10
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          $version = if ($env:TAG) { $env:TAG.TrimStart("v") } else { "0.0.0" }
+          packaging\windows\build.ps1 -Version $version
+      - name: Tests against the frozen exe
+        timeout-minutes: 10
+        env:
+          SWARM_EXE: ${{ github.workspace }}\dist\swarm\swarm.exe
+        run: python test_swarm.py -v TestCli TestWindowLife
+      - name: Install silently
+        timeout-minutes: 5
+        run: |
+          $setup = Get-Item dist\swarm-chat-*-setup.exe
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=install.log" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "[ci] installer timeout" }
+          if ($p.ExitCode) { Get-Content install.log -Tail 40; throw "[ci] installer rc=$($p.ExitCode)" }
+          Get-ChildItem "$HOME\.claude\skills\swarm-chat" | Format-Table Name, Length
+      - name: Skill path from PowerShell
+        timeout-minutes: 2
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ~/.claude/skills/swarm-chat/swarm start --room ci --no-window
+          ~/.claude/skills/swarm-chat/swarm post --room ci --as pwsh "hi from powershell"
+          $out = ~/.claude/skills/swarm-chat/swarm read --room ci --as reader
+          if (-not ($out -match "pwsh: hi from powershell")) { throw "[ci] pwsh read got: $out" }
+      - name: Skill path from Git Bash
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          ~/.claude/skills/swarm-chat/swarm post --room ci --as bash "hi from git bash"
+          time ~/.claude/skills/swarm-chat/swarm read --room ci --as reader | tee read.txt
+          grep -c "bash: hi from git bash" read.txt
+      - name: Uninstall
+        timeout-minutes: 3
+        run: |
+          $p = Start-Process "$HOME\.claude\skills\swarm-chat\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "[ci] uninstaller timeout" }
+          # files can still be going away after the uninstaller returns
+          $exe = "$HOME\.claude\skills\swarm-chat\swarm.exe"
+          for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
+          if (Test-Path $exe) { throw "[ci] swarm.exe left 60s after uninstall" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: dist/swarm-chat-*-setup.exe
+          if-no-files-found: error
+          retention-days: 14

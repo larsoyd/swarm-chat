@@ -223,7 +223,10 @@ class TestCli(RoomCase):
                 self.assertIn("refused", r.stderr)
                 self.assertIsNone(p.poll())
         finally:
-            p.kill() if swarmlib.WINDOWS else os.killpg(p.pid, signal.SIGTERM)
+            if swarmlib.WINDOWS:
+                p.kill()
+            else:
+                os.killpg(p.pid, signal.SIGTERM)
             p.wait(timeout=5)
 
     def test_room_log_is_lf_only(self):
