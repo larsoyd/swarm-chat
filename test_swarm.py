@@ -728,6 +728,64 @@ class TestWindow(unittest.TestCase):
             self.assertIn(f"[emotes] loaded key=badge:clanker-{v} frames=1 size={side}x{side}", log)
         self.assertNotIn("badge:clanker-boss", log)
 
+    def test_badges_centred_on_rows_with_emotes(self):
+        import emotes
+        from PIL import Image
+        self.emote_fixture()
+        cache = Path(self.env["SWARM_EMOTE_CACHE"])
+        colours = {"broadcaster": (1, 2, 250), "moderator": (3, 250, 4), "artist": (250, 5, 6), "partner": (7, 8, 9)}
+        for badge, colour in colours.items():
+            Image.new("RGBA", (36, 36), colour + (255,)).save(emotes.image_path(cache, emotes.badge_source(badge, 26)), "PNG")
+        self.start()
+        self.post("boss", "WHY catJAM")
+        self.post("boss", "plain row")
+        self.post("manager", "hats on Clap TopHat")
+        self.post("pixel", "Clap catJAM")
+        self.post("scout", "no emotes here")
+        self.post("ada", "a last row so the one above has an edge")
+        wait_for(lambda: self.wlog().count("[emotes] loaded") >= 6, 10, "emotes and badges loaded")
+        time.sleep(0.8)
+        im = self.shot(str(Path(SHOT).with_name("swarm-badge-centre.png")))
+        px = im.load()
+        seen = {}
+        for badge, colour in colours.items():
+            ys = sorted({y for x in range(200) for y in range(im.height) if px[x, y] == colour})
+            runs = [[ys[0]]]
+            for y in ys[1:]:
+                runs[-1].append(y) if y == runs[-1][-1] + 1 else runs.append([y])
+            x0 = min(x for x in range(200) if px[x, runs[0][0]] == colour) - 1
+            for run in runs:
+                mid, bg = (run[0] + run[-1]) / 2, px[x0, run[0]]
+                top = next(y for y in range(run[0], -1, -1) if px[x0, y] != bg) + 1
+                bottom = next(y for y in range(run[-1], im.height) if px[x0, y] != bg) - 1
+                seen.setdefault(badge, []).append((run[0], run[-1], top, bottom))
+                self.assertLessEqual(abs(mid - (top + bottom) / 2), 1.5,
+                                     f"{badge} badge y={run[0]}..{run[-1]} not centred in row y={top}..{bottom}")
+        self.assertEqual({b: len(r) for b, r in seen.items()},
+                         {"broadcaster": 2, "moderator": 1, "artist": 1, "partner": 1}, f"badge rows {seen}")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_mention_row_only_for_real_mentions(self):
+        self.start()
+        sent = [("ada", "the boss wants it fast", None, False), ("bix", "@THE_BOSS done", None, True),
+                ("cog", "BOSS mode on, bossy and @bosses", None, False), ("dee", "@boss ok", None, True),
+                ("eve", "sent the boss.gif", None, False), ("fay", "for you", "boss", True)]
+        for who, text, to, _ in sent:
+            self.post(who, text, to)
+        wait_for(lambda: "[chat] shown fay:" in self.wlog(), 10, "last row")
+        time.sleep(0.5)
+        im = self.shot(str(Path(SHOT).with_name("swarm-mentions.png")))
+        px = im.load()
+        runs = []
+        for y in range(im.height):
+            if runs and px[2, y] == runs[-1][0]:
+                runs[-1][1] += 1
+            else:
+                runs.append([px[2, y], 1])
+        bands = [c for c, n in runs if n > 10 and c in {(0x19, 0x19, 0x19), (0x4c, 0x2c, 0x31), (0x50, 0x30, 0x35)}]
+        got = [c != (0x19, 0x19, 0x19) for c in bands][:len(sent)]
+        self.assertEqual(got, [hot for *_, hot in sent], f"row colours {bands}")
+
     def test_hot_reload_keeps_pid_geometry_history(self):
         # edits go to a copy so the user's live window never reloads from a test
         skill = Path(self.root, "skill")

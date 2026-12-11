@@ -27,6 +27,8 @@ PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#f
            "#dea821", "#df7020", "#5f9ea0", "#6fb8ff", "#ff69b4", "#c493f0", "#00ff7f"]
 FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
 FAMILY, BASE_PT = "Liberation Sans", 11
+# tk centres the text inside a line that a tall emote stretches, so inline images centre too
+INLINE = "center"
 
 
 def log(msg):
@@ -472,7 +474,7 @@ class Chat:
             self.agents.add(who)
         t, parity = self.text, self.rows % 2
         self.rows += 1
-        hot = to == lib.BOSS or re.search(r"(?i)\bboss\b|@the_boss\b", m["text"])
+        hot = to == lib.BOSS or re.search(r"(?i)@(the_)?boss\b", m["text"])
         row = (f"own{parity}" if who == lib.BOSS else f"mention{parity}" if hot else f"row{parity}",)
         t.configure(state="normal")
         t.insert("end", time.strftime("%-I:%M ", time.localtime(m["ts"])), ("time",) + row)
@@ -495,7 +497,7 @@ class Chat:
         for name in emotes.badges_for(who):
             photo = self.emotes.badge(name)
             if photo:
-                self.text.image_create("end", image=photo, align="bottom", padx=gap)
+                self.text.image_create("end", image=photo, align=INLINE, padx=gap)
                 self.text.tag_add(row[0], "end-2c")
 
     def drop_images(self, photo, text=None):
@@ -537,7 +539,7 @@ class Chat:
             if key is None:
                 self.say(piece, row)
             elif key in em.photos:
-                self.text.image_create("end", image=em.photos[key], align="bottom")
+                self.text.image_create("end", image=em.photos[key], align=INLINE)
                 self.text.tag_add(row[0], "end-2c")
                 em.use(key)
             else:
@@ -550,7 +552,7 @@ class Chat:
         for a, b in reversed(list(zip(ranges[::2], ranges[1::2]))):
             keep = [n for n in t.tag_names(a) if n != tag]
             t.delete(a, b)
-            t.image_create(a, image=photo, align="bottom")
+            t.image_create(a, image=photo, align=INLINE)
             for n in keep:
                 t.tag_add(n, a)
         t.configure(state="disabled")
