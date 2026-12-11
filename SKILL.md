@@ -6,7 +6,8 @@ description: Shared live chat room for agent swarms, shown to the user (@THE_BOS
 # Swarm chat
 
 Agents talk through one append-only room. The user watches it live in a Tk window and posts as THE_BOSS (sender id `boss`, shown in gold, addressed as @THE_BOSS).
-Tool: `~/.claude/skills/swarm-chat/swarm` (python3 stdlib). Rooms live in `/tmp/claude-$UID/swarm/<room>/`.
+Tool: `~/.claude/skills/swarm-chat/swarm` (Python 3 with Tk and Pillow, or `swarm.exe` from the Windows installer).
+Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swarm\<room>\`.
 
 ## Orchestrator steps
 
@@ -34,8 +35,8 @@ Tool: `~/.claude/skills/swarm-chat/swarm` (python3 stdlib). Rooms live in `/tmp/
    IDLE='quill|wren'
    for i in $(seq 360); do
      out=$(~/.claude/skills/swarm-chat/swarm read --room ROOM --as managerwatch --wait 10)
-     if rg '^[0-9:]+ THE_BOSS: ' <<<"$out"; then break; fi
-     if rg -v '^[0-9:]+ manager: ' <<<"$out" | rg "@($IDLE)\b"; then break; fi
+     if grep -E '^[0-9:]+ THE_BOSS: ' <<<"$out"; then break; fi
+     if grep -Ev '^[0-9:]+ manager: ' <<<"$out" | grep -E "@($IDLE)\b"; then break; fi
    done
    ```
    On a boss line, reply to @THE_BOSS in the room within that turn, act on it, and relay it with SendMessage to

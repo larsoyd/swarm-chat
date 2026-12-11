@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import json
 import os
-import resource
 import select
 import shutil
 import signal
@@ -14,6 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SWARM = str(HERE / "swarm")
+# SWARM_EXE points the cli tests at a frozen build
+CMD = [os.environ["SWARM_EXE"]] if os.environ.get("SWARM_EXE") else [sys.executable, SWARM]
 sys.path.insert(0, str(HERE))
 import swarmlib  # noqa: E402
 
@@ -21,13 +22,16 @@ SHOT = os.environ.get("SWARM_SHOT", str(Path(tempfile.gettempdir()) / "swarm-cha
 
 
 def setUpModule():
+    if swarmlib.WINDOWS:
+        return
+    import resource
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     if resource.getrlimit(resource.RLIMIT_CORE) != (0, 0):
         raise RuntimeError("core limit is not 0, refusing gui runs")
 
 
 def run(*args, env=None, timeout=30, cwd=None):
-    return subprocess.run([SWARM, *args], capture_output=True, text=True, env=env, timeout=timeout, cwd=cwd)
+    return subprocess.run([*CMD, *args], capture_output=True, text=True, env=env, timeout=timeout, cwd=cwd)
 
 
 class RoomCase(unittest.TestCase):
@@ -64,8 +68,9 @@ class TestCli(RoomCase):
     def test_start_prints_commands(self):
         r = run("start", "--room", "fresh", "--no-window", env=self.env)
         self.assertIn("fresh", r.stdout)
-        self.assertIn(f"{SWARM} post --room fresh", r.stdout)
-        self.assertIn(f"{SWARM} read --room fresh", r.stdout)
+        self_path = Path(CMD[-1]).resolve().as_posix()
+        self.assertIn(f"{self_path} post --room fresh", r.stdout)
+        self.assertIn(f"{self_path} read --room fresh", r.stdout)
         self.assertTrue((Path(self.root) / "fresh" / "chat.jsonl").exists())
 
     def test_cli_refuses_boss_and_system_names(self):
@@ -147,6 +152,13 @@ class TestCli(RoomCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("refused: empty post", r.stderr)
 
+    def test_read_prints_utf8(self):
+        self.post("ada", "ship it \U0001f680 \u65e5\u672c \u00e6\u00f8\u00e5")
+        r = subprocess.run([*CMD, "read", "--room", self.room, "--as", "bix"], capture_output=True, env=self.env,
+                           timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ada: ship it \U0001f680 \u65e5\u672c \u00e6\u00f8\u00e5", r.stdout.decode("utf-8"))
+
     def test_read_excludes_own(self):
         self.post("ada", "mine")
         self.assertEqual(self.read("ada"), [])
@@ -171,7 +183,7 @@ class TestCli(RoomCase):
         t = time.monotonic()
         self.assertEqual(self.read("ada", "--wait", "1"), [])
         self.assertLess(time.monotonic() - t, 4)
-        p = subprocess.Popen([SWARM, "read", "--room", self.room, "--as", "ada", "--wait", "10"],
+        p = subprocess.Popen([*CMD, "read", "--room", self.room, "--as", "ada", "--wait", "10"],
                              stdout=subprocess.PIPE, text=True, env=self.env)
         time.sleep(0.5)
         self.post("bix", "ping")
@@ -202,16 +214,33 @@ class TestCli(RoomCase):
         self.assertRegex(r.stdout, rf"{self.room}\s+2\b")
 
     def test_stop_refuses_foreign_pgid(self):
-        p = subprocess.Popen(["timeout", "30", "sleep", "30"], start_new_session=True)
+        p = swarmlib.spawn([sys.executable, "-c", "import time; time.sleep(30)"], 30)
         try:
-            Path(self.root, self.room, "window.json").write_text(json.dumps({"pid": p.pid, "pgid": p.pid}))
-            r = run("stop", "--room", self.room, env=self.env)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("refused", r.stderr)
-            self.assertIsNone(p.poll())
+            for meta in ({"pid": p.pid, "pgid": p.pid}, {"pid": p.pid, "pgid": p.pid, "started": 1}):
+                Path(self.root, self.room, "window.json").write_text(json.dumps(meta))
+                r = run("stop", "--room", self.room, env=self.env)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("refused", r.stderr)
+                self.assertIsNone(p.poll())
         finally:
-            os.killpg(p.pid, signal.SIGTERM)
+            if swarmlib.WINDOWS:
+                p.kill()
+            else:
+                os.killpg(p.pid, signal.SIGTERM)
             p.wait(timeout=5)
+
+    def test_room_log_is_lf_only(self):
+        self.post("ada", "one")
+        self.boss_says("two")
+        self.assertEqual(Path(self.root, self.room, "chat.jsonl").read_bytes().count(b"\r"), 0)
+
+    def test_default_root_is_private_temp(self):
+        env = {k: v for k, v in self.env.items() if k != "SWARM_ROOT"}
+        code = "import swarmlib; print(swarmlib.root())"
+        out = subprocess.run([sys.executable, "-c", code], env=env, cwd=HERE, capture_output=True, text=True,
+                             timeout=30).stdout.strip()
+        want = Path(tempfile.gettempdir(), "claude", "swarm") if swarmlib.WINDOWS else Path(f"/tmp/claude-{os.getuid()}/swarm")
+        self.assertEqual(Path(out), want)
 
 
 BTTV = [{"id": "aa1", "code": "FeelsGoodMan", "imageType": "png", "animated": False, "modifier": False},
@@ -454,6 +483,14 @@ class TestEmotes(unittest.TestCase):
         self.assertEqual(self.em.matches("zzz", codes, inner=True), [])
 
 
+class TestClock(unittest.TestCase):
+    def test_twelve_hour_without_padding(self):
+        import chat
+        at = lambda h, m: time.mktime((2026, 12, 12, h, m, 0, 0, 0, -1))
+        self.assertEqual([chat.clock(at(h, m)) for h, m in ((0, 7), (9, 30), (12, 0), (13, 5), (23, 59))],
+                         ["12:07 ", "9:30 ", "12:00 ", "1:05 ", "11:59 "])
+
+
 class TestBadges(unittest.TestCase):
     def test_job_badges(self):
         import emotes
@@ -484,6 +521,13 @@ class TestBadges(unittest.TestCase):
             for n in (18, 36, 72):
                 with Image.open(HERE / "badges" / f"clanker-{v}-{n}.png") as im:
                     self.assertEqual((im.size, im.mode), ((n, n), "RGBA"), (v, n))
+
+    def test_local_sources_are_files(self):
+        import emotes
+        self.assertTrue(emotes.local(emotes.badge_source("clanker-otter", 18)))
+        self.assertTrue(emotes.local(str(Path(tempfile.gettempdir(), "shot.png").resolve())))
+        self.assertFalse(emotes.local(emotes.badge_source("moderator", 18)))
+        self.assertFalse(emotes.local("https://cdn.7tv.app/emote/e1/2x.webp"))
 
 
 class TestEmotesCli(unittest.TestCase):
@@ -565,10 +609,85 @@ def pgid_alive(pgid):
     return str(pgid) in r.stdout.split()
 
 
+def window_alive(meta):
+    if swarmlib.WINDOWS:
+        return swarmlib.started(meta["pid"]) == meta["started"]
+    return pgid_alive(meta["pgid"])
+
+
+class TestWindowLife(unittest.TestCase):
+    # start, end and stop without driving the window, so this runs on windows too
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="swarm-life-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        display = ""
+        if not swarmlib.WINDOWS:
+            x = Xvfb().__enter__()
+            self.addCleanup(x.__exit__)
+            display = x.display
+        self.env = gui_env(self.root, display)
+
+    def start(self, cmd=CMD):
+        r = subprocess.run([*cmd, "start", "--room", "life"], capture_output=True, text=True, env=self.env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        meta = json.loads(Path(self.root, "life", "window.json").read_text())
+        self.addCleanup(lambda: window_alive(meta) and run("stop", "--room", "life", env=self.env))
+        self.log = Path(self.root, "life", "window.log")
+        wait_for(lambda: "[chat] start room=life" in self.log.read_text(errors="replace"), 30, f"start line in {self.log}")
+        return meta
+
+    def wait_exit(self, meta, secs, why):
+        try:
+            wait_for(lambda: not window_alive(meta), secs, f"window exit after {why}")
+        except AssertionError as e:
+            raise AssertionError(f"{e}, window.log:\n{self.log.read_text(errors='replace')[-2000:]}") from None
+
+    def test_clanker_badge_loads_from_disk(self):
+        self.start()
+        self.assertEqual(run("post", "--room", "life", "--as", "otter", "fresh paint", env=self.env).returncode, 0)
+        wait_for(lambda: "loaded key=badge:clanker-otter" in self.log.read_text(errors="replace"), 15,
+                 f"clanker badge in {self.log}")
+        self.assertNotIn("render failed", self.log.read_text(errors="replace"))
+
+    def test_reload_then_stop(self):
+        # edits go to a copy so the user's live window never reloads from a test
+        skill = Path(self.root, "skill")
+        shutil.copytree(HERE, skill, ignore=shutil.ignore_patterns("__pycache__", ".git", "build", "dist"))
+        old = self.start([sys.executable, str(skill / "swarm")])
+        self.assertEqual(run("post", "--room", "life", "--as", "ada", "before the reload", env=self.env).returncode, 0)
+        wait_for(lambda: "shown ada: before the reload" in self.log.read_text(errors="replace"), 15, "first message")
+        bump = time.time() + 5
+        os.utime(skill / "swarmlib.py", (bump, bump))
+        if swarmlib.WINDOWS:
+            wait_for(lambda: "reload refused file=swarmlib.py" in self.log.read_text(errors="replace"), 30,
+                     f"reload refused in {self.log}")
+        else:
+            wait_for(lambda: self.log.read_text(errors="replace").count("shown ada: before the reload") == 2, 30,
+                     f"history replayed after reload in {self.log}")
+        self.assertEqual(json.loads(Path(self.root, "life", "window.json").read_text()), old)
+        r = run("stop", "--room", "life", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.wait_exit(old, 10, "stop after reload")
+        self.assertNotIn("Traceback", self.log.read_text(errors="replace"))
+
+    def test_end_closes_window(self):
+        meta = self.start()
+        self.assertEqual(run("end", "--room", "life", env=self.env).returncode, 0)
+        self.wait_exit(meta, 15, "end")
+
+    def test_stop_kills_window(self):
+        meta = self.start()
+        r = run("stop", "--room", "life", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[swarm] stopped", r.stdout)
+        self.wait_exit(meta, 10, "stop")
+
+
 MAGENTA = lambda p: p[0] > 200 and p[1] < 60
 CYAN = lambda p: p[0] < 60 and p[1] > 200 and p[2] > 200
 
 
+@unittest.skipIf(swarmlib.WINDOWS, "drives the window with xdotool on xvfb")
 class TestWindow(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="swarm-gui-")
@@ -860,7 +979,6 @@ class TestWindow(unittest.TestCase):
         self.assertGreater(len(green), 400 * 300 * 0.98)
         self.assertIn(f"[chat] image missing path={self.root}/gone.png", self.wlog())
         self.assertIn("[chat] shown pixel: the new look", self.wlog())
-        wid = window_ids(self.x.display, "swarm: g")[0]
         xenv = dict(os.environ, DISPLAY=self.x.display)
         cx, cy = (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
         subprocess.run(["xdotool", "mousemove", "--sync", str(cx), str(cy), "click", "1"], env=xenv, timeout=10)

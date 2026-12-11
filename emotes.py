@@ -110,6 +110,11 @@ def cache_dir():
     return Path(os.environ.get("SWARM_EMOTE_CACHE") or Path.home() / ".cache/swarm-chat/emotes")
 
 
+def local(src):
+    # image sources are either absolute file paths or urls
+    return Path(src).is_absolute()
+
+
 def log(msg):
     print(f"[emotes] {msg}", file=sys.stderr, flush=True)
 
