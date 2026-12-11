@@ -63,8 +63,8 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 ## Requirements
 
 - Linux desktop with X11 or XWayland, or Windows x64
-- Python 3 with Tk and Pillow (with WebP support). Tested with Python 3.14, Tk 8.6 and 9.0, Pillow 13.
-  The Windows installer bundles all three
+- Python 3 with Tk and Pillow (with WebP support). Tested with Python 3.14 and Pillow 13, Tk 8.6 on Linux
+  and Tk 9.0 on Windows. The Windows installer bundles all three
 - `xdg-open` to open full-size images on Linux
 - Claude Code, for the skill. On Windows, Git for Windows is recommended: the manager's watcher loop is Bash
 - For the tests: `Xvfb`, `xdotool` and ImageMagick (`import`). On Windows only Python and Pillow

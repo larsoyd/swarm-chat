@@ -64,6 +64,9 @@ The installer is not code-signed. Windows SmartScreen shows "Windows protected y
 Click **More info**, then **Run anyway**. Compare the file's hash with `SHA256SUMS` first if you want to be sure
 it is the file from the release page.
 
+Antivirus tools sometimes flag PyInstaller builds. If Microsoft Defender does, check the hash, then submit the file
+to Microsoft as a false positive.
+
 ## Testing Windows locally
 
 `packaging/windows/test-under-wine.sh` runs the suite under Wine on a private Xvfb with sound off. Give it an
