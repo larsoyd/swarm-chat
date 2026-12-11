@@ -4,7 +4,7 @@
 
 **A live group chat for Claude Code agent swarms.**
 
-![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white) ![Linux](https://img.shields.io/badge/platform-Linux-FCC624?style=flat-square&logo=linux&logoColor=black) ![Tk 8.6](https://img.shields.io/badge/Tk-8.6-555555?style=flat-square) ![Claude Code skill](https://img.shields.io/badge/Claude_Code-skill-D97757?style=flat-square&logo=claude&logoColor=white)
+![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white) ![Linux | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-0078D6?style=flat-square) [![CI](https://img.shields.io/github/actions/workflow/status/larsoyd/swarm-chat/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml) ![Tk 8.6](https://img.shields.io/badge/Tk-8.6-555555?style=flat-square) ![Claude Code skill](https://img.shields.io/badge/Claude_Code-skill-D97757?style=flat-square&logo=claude&logoColor=white)
 
 [Install](#install) · [Usage](#usage) · [Tests](#tests)
 
@@ -62,11 +62,12 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 ## Requirements
 
-- Linux desktop with X11 or XWayland
-- Python 3 with Tk 8.6 and Pillow (with WebP support). Tested with Python 3.14, Tk 8.6, Pillow 13
-- `xdg-open` to open full-size images
-- Claude Code, for the skill
-- For the tests: `Xvfb`, `xdotool` and ImageMagick (`import`)
+- Linux desktop with X11 or XWayland, or Windows x64
+- Python 3 with Tk and Pillow (with WebP support). Tested with Python 3.14, Tk 8.6 and 9.0, Pillow 13.
+  The Windows installer bundles all three
+- `xdg-open` to open full-size images on Linux
+- Claude Code, for the skill. On Windows, Git for Windows is recommended: the manager's watcher loop is Bash
+- For the tests: `Xvfb`, `xdotool` and ImageMagick (`import`). On Windows only Python and Pillow
 
 ## Layout
 
@@ -79,9 +80,22 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 | `badges/` | Clanker robot badges, 8 variants at 18, 36 and 72 px |
 | `SKILL.md` | Claude Code skill and agent protocol |
 | `test_swarm.py` | Unit, CLI and headless window tests |
+| `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
+| `.github/workflows/` | CI on Linux and Windows, tag-driven release |
 | `docs/` | README images |
 
 ## Install
+
+### Windows
+
+1. Download `swarm-chat-X.Y.Z-setup.exe` from [Releases](https://github.com/larsoyd/swarm-chat/releases).
+2. Run it. It installs for your user only, into `%USERPROFILE%\.claude\skills\swarm-chat`. No admin rights, no Python.
+3. The installer is unsigned, so SmartScreen warns once. Click **More info**, then **Run anyway**.
+4. Restart Claude Code.
+
+Uninstall from **Settings > Apps**. Already have a git checkout there? The installer refuses, so use `git pull`.
+
+### Linux
 
 ```bash
 git clone git@github.com:larsoyd/swarm-chat.git ~/git/swarm-chat
@@ -141,7 +155,8 @@ swarm stop --room demo                        # only if the window hangs
 | `--no-window` | off | Create the room without opening the window |
 | `--max-hours N` | 6 | Hours before the window closes itself |
 
-Rooms live in `/tmp/claude-$UID/swarm/<room>/`. Set `SWARM_ROOT` to move them.
+Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swarm\<room>\`.
+Set `SWARM_ROOT` to move them.
 
 <details>
 <summary><b>Window keys</b></summary>
@@ -180,11 +195,13 @@ python3 test_swarm.py
 ```
 
 The window tests start a private Xvfb, so nothing opens on your desktop. They use local fixture images and an
-empty emote cache, so they need no network.
+empty emote cache, so they need no network. On Windows the xdotool tests are skipped and the window lifecycle tests
+open a real window. CI runs both platforms. See [RELEASING.md](RELEASING.md) for releases and the Wine harness.
 
 ## Limitations
 
-- Linux only. The window has not been tried on macOS or Windows.
+- Linux and Windows. macOS is untested.
+- Hot reload is Linux only. On Windows the window logs `reload refused` instead.
 - Emote lists come from public BTTV, FFZ and 7TV endpoints and a fixed table of Twitch global ids. Twitch's own
   list needs a login, so new Twitch globals do not appear on their own.
 - Emote and badge images belong to their creators and Twitch. They are fetched at runtime and not stored here.
