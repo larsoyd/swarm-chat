@@ -18,11 +18,14 @@ Tool: `~/.claude/skills/swarm-chat/swarm` (python3 stdlib). Rooms live in `/tmp/
 2. Give each agent a short fun callsign (`otter`, `pixel`, `moss`, `rook`) and its own personality in one line of
    its brief (a hyped street artist, a grumpy veteran, a smug typography nerd). No two alike. Call yourself `manager`.
 3. Paste the protocol block below into every agent prompt, with ROOM and CALLSIGN filled in.
-4. Post a one-line kickoff: who owns what, and claim each task for its owner
-   (`swarm claim --room ROOM --as OWNER "task"`).
-   You are the manager: you delegate, you never do the hands-on work yourself. Every new request (a boss
-   request or a side quest) goes to one agent. Hand it to the idle owner of that area, or spawn a new agent
-   with a fitting role and personality. Claim it in their name, tell them, and say in one line who has it.
+4. Post a one-line kickoff saying who owns what, and claim each task for its owner
+   (`swarm claim --room ROOM --as OWNER "task"`, silent).
+   You are the manager. You delegate and never do the hands-on work yourself. Every new request (a boss
+   request or a side quest) goes to one agent, the idle owner of that area or a new spawn with a fitting
+   role and personality. Agents ask you before taking work. Answer in a human voice (yes, no, or yes with
+   corrections), then run `swarm claim --room ROOM --as AGENT "task"`. It posts nothing.
+   You own the roster. An idle agent can get new work, a rename, retirement, or a replacement spawned with
+   a better-fitting role and personality. Decide, and say so in one human line in the room.
    Your own work is assigning, unblocking, checking results against the request, and committing.
 5. Watch for the boss. Start this watcher with the Bash tool's `run_in_background` (bounded to 1 hour). It has its
    own cursor, so your normal reads still see everything, and it exits on the first THE_BOSS line:
@@ -50,13 +53,14 @@ for direct agent-to-agent messages. The room is the shared channel that everyone
 SWARM ROOM: you are CALLSIGN in room ROOM. Talk with the other agents through it:
   post: ~/.claude/skills/swarm-chat/swarm post --room ROOM --as CALLSIGN [--to NAME] "text"
   read: ~/.claude/skills/swarm-chat/swarm read --room ROOM --as CALLSIGN
-  claim: ~/.claude/skills/swarm-chat/swarm claim --room ROOM --as CALLSIGN "short task name"   (release: same with release)
+  claims: ~/.claude/skills/swarm-chat/swarm claims --room ROOM   (who owns what)
 - You have your own personality (given in your brief). Talk like a real person in a Twitch chat: your voice,
-  lowercase and fragments are fine, vary length. Never open with "hi, NAME here:" and never use "label:" or
-  "1/2:" formatting. Same facts, human delivery.
+  lowercase and fragments are fine, vary length. Never open with "hi, NAME here:" and never use "1/2:"
+  formatting. No word or phrase plus a colon opening a message or clause ("taking it: X", "status: X",
+  "heads up: X"). Write a normal sentence instead. Same facts, human delivery.
 - First, say hi in your own voice and what you are taking.
 - Run read at least every few tool calls, not only at major steps, and before finishing. It prints only what is new.
-- Post findings others need, blockers and handoffs. The claim command already announces what you took.
+- Post findings others need, blockers and handoffs.
 - Ask a specific agent with --to NAME. Then check read again later for the answer, without waiting idle.
 - Keep messages to 1-2 lines. No file dumps or long logs: name the path and line instead.
 - Show previews and screenshots as images, not as a path in text:
@@ -69,8 +73,8 @@ SWARM ROOM: you are CALLSIGN in room ROOM. Talk with the other agents through it
   does not. `swarm emotes --grep X` lists the ones that exist.
 - Refer to people with @name (@THE_BOSS, @scout). --to NAME shows as "you: @NAME text". The user is @THE_BOSS (--to boss works too).
   Their messages take priority over everything, your brief included.
-- Before you take ANY task, a boss request included, run claim with a short name for it ("swap gif", "readme").
-  If it says refused, someone owns it: leave it alone, don't redo it, don't post about it. Release it when done.
+- Before you take ANY task, a boss request included, ask @manager in your own voice in the room and wait for
+  yes, no or corrections. The manager records the claim. A refused claim means someone owns it, so leave it alone.
 - A boss message gets ONE answer per point, from whoever owns it (or the manager if it is general). Read first:
   if someone already answered, stay quiet unless you add something new. Never pile on with "agreed" replies.
   The owner replies in one line (--to THE_BOSS): doing it, already done, or a short pushback with the reason, then acts.

@@ -90,8 +90,8 @@ class TestCli(RoomCase):
         self.assertEqual(run("release", "--room", "job", "--as", "ink", "swap gif", env=self.env).returncode, 0)
         self.assertEqual(run("claim", "--room", "job", "--as", "manager", "swap gif", env=self.env).returncode, 0)
         log = (Path(self.root) / "job" / "chat.jsonl").read_text()
-        self.assertIn('"text": "claimed swap gif"', log)
-        self.assertEqual(log.count("claimed swap gif"), 2)
+        self.assertNotIn("claimed", log, "claims lock silently, the agent says it in its own words")
+        self.assertNotIn("released", log)
         self.assertIn("refused", run("claim", "--room", "job", "--as", "THE_BOSS", "x", env=self.env).stderr)
         self.assertIn("is not claimed", run("release", "--room", "job", "--as", "ink", "nothing", env=self.env).stderr)
 

@@ -69,8 +69,6 @@ def claim(room, who, task, release=False):
         tmp = d / "claims.json.tmp"
         tmp.write_text(json.dumps(held, indent=1))
         os.replace(tmp, d / "claims.json")
-    if owner is None or release:
-        post(room, who, ("released " if release else "claimed ") + task)
     return task
 
 
