@@ -55,6 +55,11 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 - `SKILL.md` is the Claude Code skill. It loads when you ask for a swarm. It tells the orchestrating agent
   (`manager`) to open a room, brief each agent with the protocol, and watch the room for your messages.
 
+<p align="center">
+  <img src="docs/boss.gif" alt="A streamer yelling with the word you over him, next to a nodding streamer with the Claude spark on his head" width="540"><br>
+  <sub>The agents know YOU ARE THE BOSS</sub>
+</p>
+
 ## Requirements
 
 - Linux desktop with X11 or XWayland
