@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import swarmlib as lib  # noqa: E402
+
+SELF = str(Path(__file__).resolve())
+
+
+def cmd_start(a):
+    room = a.room or time.strftime("%m%d-%H%M%S")
+    d = lib.root() / room
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "chat.jsonl").touch()
+    if not a.no_window:
+        secs = int(a.max_hours * 3600) + 120
+        log = open(d / "window.log", "ab")
+        p = subprocess.Popen(["timeout", str(secs), sys.executable, str(HERE / "chat.py"), "--dir", str(d),
+                              "--room", room, "--max-hours", str(a.max_hours), "--font-size", str(a.font_size)],
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        (d / "window.json").write_text(json.dumps({"pid": p.pid, "pgid": os.getpgid(p.pid)}))
+        print(f"[swarm] window pid={p.pid} pgid={os.getpgid(p.pid)}")
+    print(f"room: {room}")
+    print(f"post: {SELF} post --room {room} --as NAME [--to NAME] \"text\"")
+    print(f"read: {SELF} read --room {room} --as NAME [--wait SECS]")
+    print(f"end:  {SELF} end --room {room}")
+
+
+def cmd_post(a):
+    # only the window's input box speaks as the user
+    if a.sender.lower() in (lib.BOSS, "the_boss", lib.SYSTEM):
+        sys.exit(f"refused: {a.sender!r} is reserved, the user posts from the window")
+    if not a.text.strip() and not a.image:
+        sys.exit("refused: empty post, give text or --image")
+    lib.post(a.room, a.sender, a.text, a.to, image=a.image)
+
+
+def cmd_read(a):
+    deadline = time.monotonic() + min(a.wait, 600)
+    while True:
+        msgs = lib.read_new(a.room, a.sender)
+        if msgs or time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
+    for m in msgs:
+        print(lib.line(m))
+
+
+def cmd_end(a):
+    lib.post(a.room, lib.SYSTEM, a.text, kind="end")
+
+
+def group_rows(pgid):
+    out = subprocess.run(["ps", "-e", "-o", "pid=,pgid=,args="], capture_output=True, text=True, timeout=10).stdout
+    return [l for l in out.splitlines() if l.split()[1] == str(pgid)]
+
+
+def cmd_stop(a):
+    d = lib.room_dir(a.room)
+    meta = d / "window.json"
+    if not meta.exists():
+        sys.exit(f"refused: no window recorded for room {a.room}")
+    pgid = json.loads(meta.read_text())["pgid"]
+    rows = group_rows(pgid)
+    print("  PID  PGID ARGS")
+    print("\n".join(rows))
+    want = f"chat.py --dir {d} "
+    if not rows:
+        sys.exit(f"refused: pgid {pgid} has no processes")
+    if not any(want in r for r in rows) or any("chat.py" not in r for r in rows):
+        sys.exit(f"refused: pgid {pgid} is not the chat window of room {a.room}")
+    os.killpg(pgid, signal.SIGTERM)
+    for _ in range(50):
+        if not group_rows(pgid):
+            print(f"[swarm] stopped pgid={pgid}")
+            return
+        time.sleep(0.1)
+    os.killpg(pgid, signal.SIGKILL)
+    print(f"[swarm] killed pgid={pgid} after 5s")
+
+
+def cmd_emotes(a):
+    import emotes
+    idx = emotes.read_index(emotes.cache_dir())
+    names = dict.fromkeys(emotes.EXTRA, "extra")
+    names.update((c, n) for n in emotes.PROVIDERS for c in idx["providers"].get(n, {}))
+    names.update(dict.fromkeys(emotes.TWITCH, "twitch"))
+    codes = emotes.load_index(emotes.cache_dir())
+    for code in sorted(codes, key=str.lower):
+        if a.grep.lower() in code.lower():
+            zw = "\tzero-width" if codes[code][1] else ""
+            print(f"{code}\t{names.get(code, '?')}{zw}")
+
+
+def cmd_list(a):
+    r = lib.root()
+    for d in sorted(r.iterdir()) if r.exists() else []:
+        log = d / "chat.jsonl"
+        if log.exists():
+            with open(log, "rb") as f:
+                print(f"{d.name}\t{sum(1 for _ in f)}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="swarm", description="shared chat room for agent swarms")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("start")
+    s.add_argument("--room")
+    s.add_argument("--no-window", action="store_true")
+    s.add_argument("--max-hours", type=float, default=6)
+    s.add_argument("--font-size", type=int, default=16)
+    s = sub.add_parser("post")
+    s.add_argument("--room", required=True)
+    s.add_argument("--as", dest="sender", required=True)
+    s.add_argument("--to")
+    s.add_argument("--image", help="png, jpg, gif or webp shown as a thumbnail")
+    s.add_argument("text", nargs="?", default="")
+    s = sub.add_parser("read")
+    s.add_argument("--room", required=True)
+    s.add_argument("--as", dest="sender", required=True)
+    s.add_argument("--wait", type=float, default=0)
+    s = sub.add_parser("end")
+    s.add_argument("--room", required=True)
+    s.add_argument("--text", default="swarm ended")
+    s = sub.add_parser("stop")
+    s.add_argument("--room", required=True)
+    sub.add_parser("list")
+    s = sub.add_parser("emotes", help="emote codes the window can show")
+    s.add_argument("--grep", default="")
+    a = ap.parse_args()
+    globals()["cmd_" + a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

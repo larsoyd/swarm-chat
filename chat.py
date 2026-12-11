@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+from tkinter import ttk
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import emotes  # noqa: E402
+import swarmlib as lib  # noqa: E402
+
+# chatterino dark theme
+WINDOW, ROW, ALT, FG, DIM = "#111111", "#191919", "#222222", "#ffffff", "#8c7f7f"
+INPUT, BORDER, HINT, THUMB = "#242424", "#333333", "#5d5555", "#575757"
+MENTION = ("#4c2c31", "#503035")
+OWN = ("#0e4371", "#134876")
+# twitch default name colours as chatterino shows them on dark
+PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#ff4500", "#3fc078",
+           "#dea821", "#df7020", "#5f9ea0", "#6fb8ff", "#ff69b4", "#c493f0", "#00ff7f"]
+FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
+FAMILY, BASE_PT = "Liberation Sans", 11
+
+
+def log(msg):
+    print(f"[chat] {msg}", file=sys.stderr, flush=True)
+
+
+class Emotes:
+    # network and decoding run on threads, the tk side only drains self.done
+    def __init__(self, view):
+        self.view, self.dir = view, emotes.cache_dir()
+        self.codes = emotes.load_index(self.dir, refresh=False)
+        self.jobs, self.done = queue.Queue(), queue.Queue()
+        self.photos, self.frames, self.tags, self.failed, self.gen = {}, {}, {}, set(), 0
+        self.urls, self.paths = {}, {}
+        self.ticker, self.shown = emotes.Ticker(60), {}
+        threading.Thread(target=self.refresh, daemon=True).start()
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def refresh(self):
+        self.done.put(("index", emotes.load_index(self.dir)))
+
+    def work(self):
+        while True:
+            key, urls, height, gen = self.jobs.get()
+            t = time.monotonic()
+            try:
+                if key[0].startswith("thumb:"):
+                    self.done.put(("img", key, emotes.fit(urls[0], 420, 300), gen, time.monotonic() - t))
+                    continue
+                layers = []
+                for url in urls:
+                    path = Path(url) if url.startswith("/") else emotes.image_file(self.dir, url)
+                    if path is None:
+                        raise OSError(f"no image at {url}")
+                    layers.append(emotes.frames(path, height))
+                fr = layers[0]
+                for top in layers[1:]:
+                    fr = emotes.stack(fr, top)
+                self.done.put(("img", key, fr, gen, time.monotonic() - t))
+            except Exception as e:
+                emotes.log(f"render failed key={' '.join(key)} err={type(e).__name__}: {e}")
+                self.done.put(("img", key, None, gen, 0))
+
+    def height(self, key):
+        return round((18 if key[0].startswith("badge:") else 28) * self.view.size / BASE_PT)
+
+    def request(self, key, urls):
+        self.urls[key] = urls
+        self.jobs.put((key, urls, self.height(key), self.gen))
+
+    def tag(self, key):
+        if key not in self.tags:
+            self.tags[key] = f"e{len(self.tags)}"
+            self.request(key, [self.codes[c][0] for c in key])
+        return self.tags[key]
+
+    def badge(self, name):
+        # badges get their photo up front, it stays empty until the image lands
+        key = ("badge:" + name,)
+        if key not in self.photos:
+            self.photos[key] = tk.PhotoImage(name="badge_" + name)
+            self.request(key, [emotes.badge_source(name, self.height(key))])
+        return None if key in self.failed else self.photos[key]
+
+    def thumb(self, path, ts):
+        key = (f"thumb:{ts}:{path}",)
+        if key not in self.photos:
+            self.photos[key], self.paths[key] = tk.PhotoImage(), path
+            self.jobs.put((key, [path], None, self.gen))
+        return None if key in self.failed else self.photos[key]
+
+    def rezoom(self):
+        self.gen += 1
+        for key, urls in self.urls.items():
+            if key[0].startswith("badge:"):
+                urls = [emotes.badge_source(key[0][6:], self.height(key))]
+            if key not in self.failed:
+                self.request(key, urls)
+
+    def drain(self):
+        from PIL import ImageTk
+        while True:
+            try:
+                item = self.done.get_nowait()
+            except queue.Empty:
+                return
+            if item[0] == "index":
+                fresh, self.codes = item[1].keys() != self.codes.keys(), item[1]
+                if fresh:
+                    self.view.rebuild()
+                continue
+            _, key, fr, gen, secs = item
+            if gen != self.gen:
+                continue
+            kind, _, name = key[0].partition(":")
+            if fr is None:
+                self.failed.add(key)
+                if key in self.tags:
+                    self.view.text.tag_delete(self.tags[key])
+                elif kind == "badge":
+                    n = self.view.drop_images(self.photos[key])
+                    log(f"badge dropped badge={name} instances={n}")
+                else:
+                    self.view.drop_images(self.photos[key], f"[image missing: {self.paths[key]}]")
+                    log(f"image missing path={self.paths[key]}")
+                continue
+            if kind == "thumb":
+                log(f"image shown path={self.paths[key]} size={fr[0][0].width}x{fr[0][0].height}")
+            self.frames[key] = ([ImageTk.PhotoImage(f) for f, _ in fr], [d for _, d in fr])
+            w, h = fr[0][0].size
+            new = key not in self.photos
+            if new:
+                self.photos[key] = tk.PhotoImage(width=w, height=h)
+            photo = self.photos[key]
+            photo.blank()
+            photo.configure(width=w, height=h)
+            self.shown[key] = -1
+            self.paint(key, 0)
+            if new:
+                self.view.swap_in(self.tags[key], photo)
+            if len(fr) > 1:
+                self.ticker.touch(key)
+            emotes.log(f"loaded key={' '.join(key)} frames={len(fr)} size={w}x{h} ms={secs * 1000:.0f}")
+
+    def paint(self, key, i):
+        if self.shown.get(key) != i:
+            self.photos[key].tk.call(self.photos[key], "copy", self.frames[key][0][i], "-compositingrule", "set")
+            self.shown[key] = i
+
+    def animate(self):
+        now = time.monotonic() * 1000
+        for key in self.ticker.live:
+            self.paint(key, emotes.frame_at(self.frames[key][1], now))
+
+    def use(self, key):
+        if key in self.frames and len(self.frames[key][0]) > 1:
+            dropped = self.ticker.touch(key)
+            if dropped:
+                self.paint(dropped, 0)
+
+
+class Chat:
+    def __init__(self, a):
+        self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
+        self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, set(), 0, []
+        self.size = self.base = a.font_size
+        self.tk = root = tk.Tk(className="swarm-chat")
+        root.geometry(a.geometry or "720x680")
+        root.configure(bg=WINDOW)
+        self.font = tkfont.Font(family=FAMILY, size=self.size)
+        self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")
+        self.small = tkfont.Font(family=FAMILY, size=9)
+        self.build_input(root)
+        scroll = self.scrollbar(root)
+        scroll.pack(side="right", fill="y")
+        self.text = tk.Text(root, bg=ROW, fg=FG, wrap="word", relief="flat", highlightthickness=0, padx=0, pady=0,
+                            font=self.font, yscrollcommand=scroll.set, state="disabled", cursor="arrow",
+                            selectbackground="#505050", inactiveselectbackground="#505050")
+        self.text.pack(fill="both", expand=True)
+        scroll.config(command=self.scrolled)
+        self.follow = True
+        for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>", "<KeyRelease>"):
+            self.text.bind(seq, lambda _e: self.tk.after_idle(self.update_follow), add="+")
+        self.text.tag_configure("time", foreground=DIM)
+        self.text.tag_configure("note", foreground=DIM)
+        self.restyle()
+        self.emotes = Emotes(self)
+        for seq, step in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0)):
+            root.bind_all(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
+        self.retitle()
+        log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)}")
+        root.after(int(a.max_hours * 3600 * 1000), root.destroy)
+        root.after(0, self.tick)
+        root.after(20, self.animate)
+        self.mtimes, self.pending = sources(), None
+        root.after(1000, self.watch)
+        root.bind_all("<F5>", lambda _e: self.reload("F5"))
+        if a.pin:
+            self.pin.set(True)
+            self.toggle_pin()
+
+    def scrollbar(self, root):
+        # thumb only, no arrows, like chatterino
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.layout("Chat.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+        style.configure("Chat.Vertical.TScrollbar", troughcolor=ROW, background=THUMB, bordercolor=ROW,
+                        lightcolor=THUMB, darkcolor=THUMB, arrowsize=8, gripcount=0, borderwidth=0)
+        style.map("Chat.Vertical.TScrollbar", background=[("active", "#616161")])
+        return ttk.Scrollbar(root, orient="vertical", style="Chat.Vertical.TScrollbar")
+
+    def build_input(self, root):
+        bar = tk.Frame(root, bg=WINDOW)
+        bar.pack(side="bottom", fill="x")
+        self.pin = tk.BooleanVar()
+        tk.Checkbutton(bar, text="pin", variable=self.pin, command=self.toggle_pin, bg=WINDOW, fg=DIM, font=self.small,
+                       selectcolor=INPUT, activebackground=WINDOW, activeforeground=FG,
+                       highlightthickness=0).pack(side="right", padx=(0, 6))
+        box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
+        box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
+        self.typed = tk.StringVar()
+        self.entry = tk.Entry(box, textvariable=self.typed, bg=INPUT, fg=FG, insertbackground=FG, relief="flat",
+                              highlightthickness=0, font=self.font)
+        self.entry.pack(fill="x", padx=6, ipady=5)
+        self.hint = tk.Label(box, text="Send message as THE_BOSS...", bg=INPUT, fg=HINT, font=self.font)
+        self.hint.bind("<Button-1>", lambda _e: self.entry.focus_set())
+        self.typed.trace_add("write", lambda *_: self.show_hint())
+        self.show_hint()
+        self.entry.bind("<Return>", self.send)
+        self.entry.focus_set()
+
+    def show_hint(self):
+        if self.typed.get():
+            self.hint.place_forget()
+        else:
+            self.hint.place(x=8, rely=0.5, anchor="w")
+
+    def restyle(self):
+        z = self.size / BASE_PT
+        self.font.configure(size=self.size)
+        self.bold.configure(size=self.size)
+        pad, gap = round(8 * z), round(4 * z)
+        for i, (bg, mention, own) in enumerate(zip((ROW, ALT), MENTION, OWN)):
+            for name, colour in ((f"row{i}", bg), (f"mention{i}", mention), (f"own{i}", own)):
+                self.text.tag_configure(name, background=colour, lmargincolor=colour, rmargincolor=colour,
+                                        lmargin1=pad, lmargin2=pad, rmargin=pad, spacing1=gap, spacing3=gap)
+
+    def zoom(self, step):
+        self.size = self.base if step == 0 else max(6, min(48, self.size + step))
+        self.restyle()
+        self.emotes.rezoom()
+        self.stick()
+        log(f"zoom size={self.size}")
+
+    def toggle_pin(self):
+        self.tk.attributes("-topmost", self.pin.get())
+        log(f"pin {'on' if self.pin.get() else 'off'}")
+
+    def watch(self):
+        # hot reload: a changed source file settles for a second, then must compile before we exec
+        now = sources()
+        if now != self.mtimes:
+            if now == self.pending:
+                changed = [f.name for f in now if now[f] != self.mtimes.get(f)]
+                self.mtimes = now
+                self.reload(changed[0] if changed else "?")
+            self.pending = now
+        else:
+            self.pending = None
+        self.tk.after(1000, self.watch)
+
+    def reload(self, why):
+        for f in sources():
+            try:
+                compile(f.read_text(), str(f), "exec")
+            except (SyntaxError, ValueError, OSError) as e:
+                log(f"reload refused file={f.name} err={type(e).__name__}: {e}")
+                return
+        argv = strip_args(sys.argv[1:], {"--geometry": 1, "--pin": 0})
+        argv += ["--geometry", self.tk.geometry()] + (["--pin"] if self.pin.get() else [])
+        log(f"reloaded file={why} pid={os.getpid()}")
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())] + argv)
+
+    def retitle(self):
+        n = len(self.agents)
+        self.tk.title(f"swarm: {self.room} ({n} agent{'' if n == 1 else 's'})")
+
+    def colour(self, name):
+        if name in FIXED:
+            colour = FIXED[name]
+        elif name in self.colours:
+            return self.colours[name]
+        else:
+            used = set(self.colours.values())
+            i = sum(map(ord, name)) % len(PALETTE)
+            for k in range(len(PALETTE)):
+                if PALETTE[(i + k) % len(PALETTE)] not in used:
+                    i = (i + k) % len(PALETTE)
+                    break
+            colour = PALETTE[i]
+        self.colours[name] = colour
+        self.text.tag_configure("n:" + name, foreground=colour, font=self.bold)
+        return colour
+
+    def say(self, text, tags):
+        # @names of known senders get their colour, like chatterino mentions
+        for part in re.split(r"(@\w+)", text):
+            who = lib.ident(part[1:])
+            tag = "n:" + who if part.startswith("@") and who in self.colours else None
+            if part:
+                self.text.insert("end", part, tags + ((tag,) if tag else ()))
+
+    def show(self, m):
+        who, to = m["from"], m.get("to")
+        self.colour(who)
+        if to:
+            self.colour(to)
+        if who not in FIXED:
+            self.agents.add(who)
+        t, parity = self.text, self.rows % 2
+        self.rows += 1
+        hot = to == lib.BOSS or re.search(r"(?i)\bboss\b|@the_boss\b", m["text"])
+        row = (f"own{parity}" if who == lib.BOSS else f"mention{parity}" if hot else f"row{parity}",)
+        t.configure(state="normal")
+        t.insert("end", time.strftime("%-I:%M ", time.localtime(m["ts"])), ("time",) + row)
+        if m.get("type") == "end" or who == lib.SYSTEM:
+            t.insert("end", m["text"], ("note",) + row)
+        else:
+            text = lib.addressed(m)
+            self.badges(who, row)
+            t.insert("end", f"{lib.label(who)}:", ("n:" + who,) + row)
+            t.insert("end", " ", row)
+            self.body(text, row)
+            if m.get("type") == "image":
+                self.picture(m, row)
+            log(f"shown {lib.label(who)}: {text}")
+        t.insert("end", "\n", row)
+        t.configure(state="disabled")
+
+    def badges(self, who, row):
+        gap = round(3 * self.size / BASE_PT)
+        for name in emotes.badges_for(who):
+            photo = self.emotes.badge(name)
+            if photo:
+                self.text.image_create("end", image=photo, align="bottom", padx=gap)
+                self.text.tag_add(row[0], "end-2c")
+
+    def drop_images(self, photo, text=None):
+        t = self.text
+        hits = [i for _, name, i in t.dump("1.0", "end", image=True) if name.split("#")[0] == str(photo)]
+        t.configure(state="normal")
+        for i in reversed(hits):
+            tags = tuple(n for n in t.tag_names(i) if n.startswith(("row", "mention", "own")))
+            t.delete(i)
+            if text:
+                t.insert(i, text, tags + ("note",))
+        t.configure(state="disabled")
+        return len(hits)
+
+    def picture(self, m, row):
+        path = m["image"]
+        self.text.insert("end", "\n", row)
+        photo = self.emotes.thumb(path, m["ts"])
+        if photo is None:
+            self.text.insert("end", f"[image missing: {path}]", row + ("note",))
+            return
+        tag = f"open{self.rows}"
+        self.text.image_create("end", image=photo, align="bottom")
+        self.text.tag_add(row[0], "end-2c")
+        self.text.tag_add(tag, "end-2c")
+        self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
+        self.text.tag_bind(tag, "<Enter>", lambda _e: self.text.configure(cursor="hand2"))
+        self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor="arrow"))
+
+    def open(self, path):
+        opener = os.environ.get("SWARM_OPEN", "xdg-open")
+        subprocess.Popen(["timeout", "600", opener, path], start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log(f"open path={path} with={opener}")
+
+    def body(self, text, row):
+        em = self.emotes
+        for piece, key in emotes.group(text, em.codes):
+            if key is None:
+                self.say(piece, row)
+            elif key in em.photos:
+                self.text.image_create("end", image=em.photos[key], align="bottom")
+                self.text.tag_add(row[0], "end-2c")
+                em.use(key)
+            else:
+                self.text.insert("end", piece, row + (em.tag(key),))
+
+    def swap_in(self, tag, photo):
+        t = self.text
+        t.configure(state="normal")
+        ranges = t.tag_ranges(tag)
+        for a, b in reversed(list(zip(ranges[::2], ranges[1::2]))):
+            keep = [n for n in t.tag_names(a) if n != tag]
+            t.delete(a, b)
+            t.image_create(a, image=photo, align="bottom")
+            for n in keep:
+                t.tag_add(n, a)
+        t.configure(state="disabled")
+
+    def scrolled(self, *args):
+        self.text.yview(*args)
+        self.update_follow()
+
+    def update_follow(self):
+        # only the user's own scrolling decides whether we keep following new lines
+        self.follow = self.text.yview()[1] >= 0.999
+
+    def stick(self):
+        if self.follow and self.text.yview()[1] < 0.999:
+            self.text.yview_moveto(1.0)
+
+    def rebuild(self):
+        # new emote codes arrived, so lay out the history again
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.rows = 0
+        for m in self.history:
+            self.show(m)
+        self.stick()
+        log(f"rebuild messages={len(self.history)} emotes={len(self.emotes.codes)}")
+
+    def animate(self):
+        self.emotes.animate()
+        self.tk.after(20, self.animate)
+
+    def tick(self):
+        self.emotes.drain()
+        msgs, self.offset = lib.read_from(self.dir / "chat.jsonl", self.offset)
+        for m in msgs:
+            self.history.append(m)
+            self.show(m)
+        if msgs:
+            self.retitle()
+        if any(m.get("type") == "end" for m in msgs):
+            self.entry.configure(state="disabled")
+            self.tk.after(4000, self.tk.destroy)
+            return
+        self.stick()
+        self.tk.after(self.poll, self.tick)
+
+    def send(self, _event):
+        text = self.entry.get().strip()
+        if text:
+            lib.post(self.room, lib.BOSS, text)
+            self.entry.delete(0, "end")
+
+
+def sources():
+    here = Path(__file__).resolve().parent
+    out = {}
+    for name in ("chat.py", "swarmlib.py", "emotes.py"):
+        try:
+            out[here / name] = (here / name).stat().st_mtime_ns
+        except OSError:
+            out[here / name] = None
+    return out
+
+
+def strip_args(argv, takes):
+    out, skip = [], 0
+    for x in argv:
+        if skip:
+            skip -= 1
+        elif x in takes:
+            skip = takes[x]
+        else:
+            out.append(x)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dir", required=True)
+    ap.add_argument("--room", required=True)
+    ap.add_argument("--max-hours", type=float, default=6)
+    ap.add_argument("--poll-ms", type=int, default=300)
+    ap.add_argument("--font-size", type=int, default=16)
+    ap.add_argument("--geometry")
+    ap.add_argument("--pin", action="store_true")
+    a = ap.parse_args()
+    os.environ["SWARM_ROOT"] = str(Path(a.dir).parent)
+    Chat(a).tk.mainloop()
+
+
+if __name__ == "__main__":
+    main()

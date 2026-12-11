@@ -1,0 +1,296 @@
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+from collections import OrderedDict
+from pathlib import Path
+
+# who wears which twitch badge, callsigns not listed get none
+JOB_BADGES = {
+    "boss": ["broadcaster"],
+    "manager": ["moderator"],
+    "pixel": ["artist"],
+    "scout": ["partner"],
+    "ferris": ["turbo"],
+    "otter": ["turbo"],
+}
+# robot badge for every bot, callsigns without their own drawing get default
+CLANKERS = ["default", "manager", "pixel", "scout", "ferris", "otter", "rivet", "bolt"]
+BADGE_DIR = Path(__file__).resolve().parent / "badges"
+TTL = 24 * 3600
+UA = "swarm-chat"
+TWITCH_CDN = "https://static-cdn.jtvnw.net/emoticons/v2/{}/default/dark/2.0"
+# bttv flags no overlays in its api, these globals are the zero width ones
+BTTV_ZERO_WIDTH = {"SoSnowy", "IceCold", "SantaHat", "TopHat", "ReinDeer", "CandyCane", "cvMask", "cvHazmat"}
+TWITCH = {
+    "Kappa": 25, "LUL": 425618, "PogChamp": 305954156, "Kreygasm": 41, "4Head": 354, "ResidentSleeper": 245,
+    "NotLikeThis": 58765, "SeemsGood": 64138, "Jebaited": 114836, "WutFace": 28087, "DansGame": 33,
+    "SwiftRage": 34, "PJSalt": 36, "FailFish": 360, "HeyGuys": 30259, "VoHiYo": 81274, "CoolCat": 58127,
+    "BabyRage": 22639, "MrDestructoid": 28, "BloodTrail": 69, "TriHard": 120232, "CoolStoryBob": 123171,
+    "KappaPride": 55338, "BOP": 301428702, "PogBones": "emotesv2_30050f4353aa4322b25b6b044703e5d1",
+    "SMOrc": 52, "MingLee": 68856, "TheIlluminati": 145315, "KomodoHype": 81273, "OpieOP": 100590,
+    "EleGiggle": 4339, "CurseLit": 116625, "GlitchCat": 304486301, "FrankerZ": 65, "OSFrog": 81248,
+    "HotPokket": 357, "CorgiDerp": 49106, "DinoDance": "emotesv2_dcd06b30a5c24f6eb871e8f5edbd44f7",
+    "PopNemo": "emotesv2_d67dee6d955642ecab8282b8ef7bbe24", "GivePLZ": 112291, "TakeNRG": 112292,
+    "ThankEgg": 160392, "StinkyCheese": 90076, "BrokeBack": 4057, "Kappu": 160397,
+}
+# popular channel emotes the bots like, fetched like globals
+EXTRA = {"catJAM": ["https://cdn.7tv.app/emote/01F6MQ33FG000FFJ97ZB8MWV52/2x.webp", False],
+         "OMEGALUL": ["https://cdn.frankerfacez.com/emote/128054/2", False],
+         "KEKW": ["https://cdn.frankerfacez.com/emote/381875/2", False]}
+
+
+BADGES = {
+    "broadcaster": "5527c58c-fb7d-422d-b71b-f309dcb85cc1", "moderator": "3267646d-33f0-4b17-b3df-f923a41db1d0",
+    "vip": "b817aba4-fad8-49e2-b88a-7cc744dfa6ec", "partner": "d12a2e27-16f6-41d0-ab77-b780518f00a3",
+    "staff": "d97c37bd-a6f5-4c38-8f57-4e4bef88af34", "turbo": "bd444ec6-8f34-4bf9-91f4-af1e3428d80f",
+    "premium": "bbbe0db0-a598-423e-86d0-f9fb98ca1933", "artist": "4300a897-03dc-4e83-8c0e-c332fee7057f",
+    "gamedev": "85856a4a-eb7d-4e26-a43e-d204a977ade4", "subgifter": "a5ef6c17-2e5b-4d8f-9b80-2779fd722414",
+    "founder": "511b78a9-ab37-472f-9569-457753bbe7d3", "glitchcon": "1d4b03b9-51ea-42c9-8f29-698e3c85be3d",
+}
+def badge_source(badge, px):
+    # smallest drawn size that still covers px, like chatterino's 1x 2x 3x pick
+    step = 0 if px <= 18 else 1 if px <= 36 else 2
+    if badge.startswith("clanker-"):
+        return str(BADGE_DIR / f"{badge}-{(18, 36, 72)[step]}.png")
+    return f"https://static-cdn.jtvnw.net/badges/v1/{BADGES[badge]}/{step + 1}"
+
+
+def badges_for(name):
+    if name == "boss":
+        return JOB_BADGES["boss"]
+    return JOB_BADGES.get(name, []) + [f"clanker-{name if name in CLANKERS else 'default'}"]
+
+
+def cache_dir():
+    return Path(os.environ.get("SWARM_EMOTE_CACHE") or Path.home() / ".cache/swarm-chat/emotes")
+
+
+def log(msg):
+    print(f"[emotes] {msg}", file=sys.stderr, flush=True)
+
+
+def http_get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return r.read()
+
+
+def parse_twitch(_data):
+    return {c: [TWITCH_CDN.format(i), False] for c, i in TWITCH.items()}
+
+
+def parse_bttv(data):
+    return {e["code"]: [f"https://cdn.betterttv.net/emote/{e['id']}/2x.webp", e["code"] in BTTV_ZERO_WIDTH]
+            for e in data if not e.get("modifier")}
+
+
+def parse_ffz(data):
+    out = {}
+    for k in data["default_sets"]:
+        for e in data["sets"][str(k)]["emoticons"]:
+            if not e.get("modifier"):
+                urls = e.get("animated") or e["urls"]
+                out[e["name"]] = [urls.get("2") or urls["1"], False]
+    return out
+
+
+def parse_7tv(data):
+    return {e["name"]: ["https:" + e["data"]["host"]["url"] + "/2x.webp", bool(e.get("flags", 0) & 1)]
+            for e in data["emotes"] if e["data"].get("listed", True) and not e["data"].get("flags", 0) & 1 << 24}
+
+
+# lowest precedence first so later providers win on clashes
+PROVIDERS = OrderedDict([
+    ("7tv", ("https://7tv.io/v3/emote-sets/global", parse_7tv)),
+    ("bttv", ("https://api.betterttv.net/3/cached/emotes/global", parse_bttv)),
+    ("ffz", ("https://api.frankerfacez.com/v1/set/global", parse_ffz)),
+])
+
+
+def read_index(d):
+    try:
+        return json.loads((d / "index.json").read_text())
+    except (OSError, ValueError):
+        return {"ts": 0, "providers": {}}
+
+
+def save_index(d, idx):
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f"index.json.{os.getpid()}"
+    tmp.write_text(json.dumps(idx))
+    tmp.replace(d / "index.json")
+
+
+def merged(idx):
+    out = dict(EXTRA)
+    for name in PROVIDERS:
+        out.update(idx["providers"].get(name, {}))
+    out.update(parse_twitch(None))
+    return out
+
+
+def load_index(d, fetch=http_get, now=None, refresh=True):
+    now = time.time() if now is None else now
+    idx = read_index(d)
+    if not refresh or (idx["ts"] and 0 <= now - idx["ts"] < TTL):
+        return merged(idx)
+    ok, t = [], time.monotonic()
+    for name, (url, parse) in PROVIDERS.items():
+        try:
+            idx["providers"][name] = parse(json.loads(fetch(url)))
+            ok.append(name)
+        except Exception as e:
+            log(f"provider={name} failed={type(e).__name__}: {e} kept={len(idx['providers'].get(name, {}))}")
+    if len(ok) == len(PROVIDERS):
+        idx["ts"] = now
+    try:
+        save_index(d, idx)
+    except OSError as e:
+        log(f"cache write failed={e}")
+    out = merged(idx)
+    log(f"index ok={','.join(ok)} codes={len(out)} ms={(time.monotonic() - t) * 1000:.0f}")
+    return out
+
+
+PUNCT = "()[]{},.!?:;\"'"
+
+
+def split_code(piece, codes):
+    # exact first, then peel punctuation off the ends, fewest characters first
+    lead, trail = len(piece) - len(piece.lstrip(PUNCT)), len(piece) - len(piece.rstrip(PUNCT))
+    for cut in range(lead + trail + 1):
+        for a in range(max(0, cut - trail), min(lead, cut) + 1):
+            core = piece[a:len(piece) - (cut - a)]
+            if core in codes:
+                return piece[:a], core, piece[len(piece) - (cut - a):]
+    return None
+
+
+def tokenize(text, codes):
+    out = []
+
+    def add(piece, hit):
+        if not piece:
+            return
+        if hit or not out or out[-1][1]:
+            out.append((piece, hit))
+        else:
+            out[-1] = (out[-1][0] + piece, False)
+
+    for piece in re.split(r"(\s+)", text):
+        found = split_code(piece, codes) if piece.strip() else None
+        if found:
+            add(found[0], False)
+            add(found[1], True)
+            add(found[2], False)
+        else:
+            add(piece, False)
+    return out
+
+
+def group(text, codes):
+    # a zero width emote rides on the emote before it, like a hat
+    out = []
+    for piece, hit in tokenize(text, codes):
+        if hit and codes[piece][1] and len(out) >= 2 and out[-2][1] and not out[-1][0].strip():
+            gap, prev = out.pop()[0], out.pop()
+            out.append((prev[0] + gap + piece, prev[1] + (piece,)))
+        else:
+            out.append((piece, (piece,) if hit else None))
+    return out
+
+
+def image_path(d, url):
+    return d / "img" / hashlib.sha1(url.encode()).hexdigest()
+
+
+def image_file(d, url, fetch=http_get):
+    path = image_path(d, url)
+    if path.is_file():
+        return path
+    try:
+        data = fetch(url)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        return path
+    except Exception as e:
+        log(f"image failed url={url} err={type(e).__name__}: {e}")
+        return None
+
+
+def fix_duration(ms):
+    return 100 if not ms or ms <= 10 else int(ms)
+
+
+def frames(path, height):
+    from PIL import Image, ImageSequence
+    with Image.open(path) as im:
+        out = []
+        for f in ImageSequence.Iterator(im):
+            f = f.convert("RGBA")
+            w = max(1, round(f.width * height / f.height))
+            out.append((f.resize((w, height), Image.LANCZOS), fix_duration(f.info.get("duration"))))
+        return out
+
+
+def fit(path, width, height):
+    # first frame only, shrunk to fit the box, never enlarged
+    from PIL import Image
+    with Image.open(path) as im:
+        im = im.convert("RGBA")
+        im.thumbnail((width, height), Image.LANCZOS)
+        return [(im, 100)]
+
+
+def frame_at(durations, t_ms):
+    total = sum(durations)
+    if not total:
+        return 0
+    t = t_ms % total
+    for i, d in enumerate(durations):
+        if t < d:
+            return i
+        t -= d
+    return 0
+
+
+def stack(base, over):
+    # overlay on the union timeline of both loops, capped so long pairs stay cheap
+    from PIL import Image
+    db, do = [d for _, d in base], [d for _, d in over]
+    total = min(max(sum(db), sum(do)), 10000)
+    cuts, t = set(), 0
+    for seq in (db, do):
+        t = 0
+        while t < total:
+            for d in seq:
+                cuts.add(t)
+                t += d
+    cuts = sorted(c for c in cuts if c < total) + [total]
+    out = []
+    for a, b in zip(cuts, cuts[1:]):
+        bot, top = base[frame_at(db, a)][0], over[frame_at(do, a)][0]
+        img = Image.new("RGBA", (max(bot.width, top.width), max(bot.height, top.height)))
+        for layer in (bot, top):
+            img.alpha_composite(layer, ((img.width - layer.width) // 2, (img.height - layer.height) // 2))
+        out.append((img, b - a))
+    return out
+
+
+class Ticker:
+    # keeps the latest animated emotes running, older ones hold their first frame
+    def __init__(self, cap=60):
+        self.cap, self.live = cap, OrderedDict()
+
+    def touch(self, code):
+        self.live[code] = True
+        self.live.move_to_end(code)
+        if len(self.live) > self.cap:
+            return self.live.popitem(last=False)[0]
+        return None
