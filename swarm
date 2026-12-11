@@ -12,7 +12,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import swarmlib as lib  # noqa: E402
 
-SELF = str(Path(__file__).resolve())
+FROZEN = getattr(sys, "frozen", False)
+SELF = Path(sys.executable if FROZEN else __file__).resolve().as_posix()
+# a frozen build runs the window from its own exe
+WINDOW = [sys.executable, "window"] if FROZEN else [sys.executable, str(HERE / "chat.py")]
 
 
 def cmd_start(a):
@@ -23,11 +26,12 @@ def cmd_start(a):
     if not a.no_window:
         secs = int(a.max_hours * 3600) + 120
         log = open(d / "window.log", "ab")
-        p = subprocess.Popen(["timeout", str(secs), sys.executable, str(HERE / "chat.py"), "--dir", str(d),
-                              "--room", room, "--max-hours", str(a.max_hours), "--font-size", str(a.font_size)],
-                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        (d / "window.json").write_text(json.dumps({"pid": p.pid, "pgid": os.getpgid(p.pid)}))
-        print(f"[swarm] window pid={p.pid} pgid={os.getpgid(p.pid)}")
+        p = lib.spawn([*WINDOW, "--dir", str(d), "--room", room, "--max-hours", str(a.max_hours),
+                       "--font-size", str(a.font_size)], secs, stdout=log, stderr=log)
+        meta = {"pid": p.pid, "pgid": p.pid, "started": lib.started(p.pid)} if lib.WINDOWS else \
+            {"pid": p.pid, "pgid": os.getpgid(p.pid)}
+        (d / "window.json").write_text(json.dumps(meta))
+        print(f"[swarm] window pid={meta['pid']} pgid={meta['pgid']}")
     print(f"room: {room}")
     print(f"post: {SELF} post --room {room} --as NAME [--to NAME] \"text\"")
     print(f"read: {SELF} read --room {room} --as NAME [--wait SECS]")
@@ -86,6 +90,8 @@ def cmd_stop(a):
     meta = d / "window.json"
     if not meta.exists():
         sys.exit(f"refused: no window recorded for room {a.room}")
+    if lib.WINDOWS:
+        return stop_windows(a.room, json.loads(meta.read_text()))
     pgid = json.loads(meta.read_text())["pgid"]
     rows = group_rows(pgid)
     print("  PID  PGID ARGS")
@@ -103,6 +109,23 @@ def cmd_stop(a):
         time.sleep(0.1)
     os.killpg(pgid, signal.SIGKILL)
     print(f"[swarm] killed pgid={pgid} after 5s")
+
+
+def stop_windows(room, meta):
+    # windows has no process groups, so the pid and its creation time identify the window
+    pid, now = meta["pid"], lib.started(meta["pid"])
+    if now is None:
+        sys.exit(f"refused: pid {pid} is not running")
+    if now != meta.get("started"):
+        sys.exit(f"refused: pid {pid} is not the chat window of room {room}")
+    print(f"[swarm] terminate pid={pid} started={now}")
+    os.kill(pid, signal.SIGTERM)
+    for _ in range(50):
+        if lib.started(pid) is None:
+            print(f"[swarm] stopped pid={pid}")
+            return
+        time.sleep(0.1)
+    sys.exit(f"refused: pid {pid} still running 5s after terminate")
 
 
 def cmd_emotes(a):
@@ -128,6 +151,11 @@ def cmd_list(a):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    if FROZEN and sys.argv[1:2] == ["window"]:
+        import chat
+        del sys.argv[1]
+        return chat.main()
     ap = argparse.ArgumentParser(prog="swarm", description="shared chat room for agent swarms")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start")

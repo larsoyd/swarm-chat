@@ -26,9 +26,15 @@ OWN = ("#0e4371", "#134876")
 PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#ff4500", "#3fc078",
            "#dea821", "#df7020", "#5f9ea0", "#6fb8ff", "#ff69b4", "#c493f0", "#00ff7f"]
 FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
-FAMILY, BASE_PT = "Liberation Sans", 11
+FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Liberation Sans", 11
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
+
+
+def clock(ts):
+    # strftime has no portable unpadded hour
+    t = time.localtime(ts)
+    return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} "
 
 
 def log(msg):
@@ -60,14 +66,14 @@ class Emotes:
                     continue
                 layers = []
                 for url in urls:
-                    path = Path(url) if url.startswith("/") else emotes.image_file(self.dir, url)
+                    path = Path(url) if emotes.local(url) else emotes.image_file(self.dir, url)
                     if path is None:
                         raise OSError(f"no image at {url}")
                     if key[0].startswith(("badge:", "pop:")):
                         layers.append(emotes.frames(path, height))
                     else:
                         # emotes keep their own size like chatterino, remote ones are fetched at 2x
-                        src = 1 if url.startswith("/") else 2
+                        src = 1 if emotes.local(url) else 2
                         layers.append(emotes.frames(path, scale=height / 28 / src))
                 fr = layers[0]
                 for top in layers[1:]:
@@ -425,6 +431,9 @@ class Chat:
         self.tk.after(1000, self.watch)
 
     def reload(self, why):
+        if lib.WINDOWS:
+            log(f"reload refused file={why} err=not supported on windows")
+            return
         for f in sources():
             try:
                 compile(f.read_text(), str(f), "exec")
@@ -477,7 +486,7 @@ class Chat:
         hot = to == lib.BOSS or re.search(r"(?i)@(the_)?boss\b", m["text"])
         row = (f"own{parity}" if who == lib.BOSS else f"mention{parity}" if hot else f"row{parity}",)
         t.configure(state="normal")
-        t.insert("end", time.strftime("%-I:%M ", time.localtime(m["ts"])), ("time",) + row)
+        t.insert("end", clock(m["ts"]), ("time",) + row)
         if m.get("type") == "end" or who == lib.SYSTEM:
             t.insert("end", m["text"], ("note",) + row)
         else:
@@ -528,9 +537,11 @@ class Chat:
         self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor="xterm"))
 
     def open(self, path):
-        opener = os.environ.get("SWARM_OPEN", "xdg-open")
-        subprocess.Popen(["timeout", "600", opener, path], start_new_session=True, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "xdg-open")
+        if opener == "startfile":
+            os.startfile(path)
+        else:
+            lib.spawn([opener, path], 600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         log(f"open path={path} with={opener}")
 
     def body(self, text, row):

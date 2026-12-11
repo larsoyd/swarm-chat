@@ -1,9 +1,19 @@
-import fcntl
 import json
 import os
 import re
+import subprocess
+import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
+
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+else:
+    import fcntl
 
 MAX_TEXT = 400
 SYSTEM = "swarm"
@@ -20,7 +30,58 @@ def ident(name):
 
 
 def root():
-    return Path(os.environ.get("SWARM_ROOT") or f"/tmp/claude-{os.getuid()}/swarm")
+    base = Path(tempfile.gettempdir(), "claude") if WINDOWS else Path(f"/tmp/claude-{os.getuid()}")
+    return Path(os.environ.get("SWARM_ROOT") or base / "swarm")
+
+
+@contextmanager
+def locked(d):
+    with open(d / "chat.lock", "a") as f:
+        if not WINDOWS:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+            return
+        # each LK_LOCK call retries for about 10 s, so this waits up to a minute
+        for tries in range(6):
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                break
+            except OSError:
+                if tries == 5:
+                    raise SystemExit(f"refused: {d / 'chat.lock'} stayed locked for 60s")
+        try:
+            yield
+        finally:
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def spawn(argv, secs, **kw):
+    # posix runs it under a coreutils watchdog in its own session, windows detaches it with no console
+    if WINDOWS:
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        return subprocess.Popen(argv, creationflags=flags, stdin=subprocess.DEVNULL, **kw)
+    return subprocess.Popen(["timeout", str(secs), *argv], start_new_session=True, stdin=subprocess.DEVNULL, **kw)
+
+
+def started(pid):
+    # creation time of a running windows process, None once it is gone
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    k.GetProcessTimes.argtypes = (wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4)
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    h = k.OpenProcess(0x1000, False, pid)
+    if not h:
+        return None
+    try:
+        code, times = wintypes.DWORD(), (wintypes.FILETIME * 4)()
+        if not k.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:
+            return None
+        if not k.GetProcessTimes(h, *(ctypes.byref(t) for t in times)):
+            return None
+        return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
+    finally:
+        k.CloseHandle(h)
 
 
 def room_dir(room):
@@ -38,9 +99,8 @@ def post(room, sender, text, to=None, kind="msg", image=None):
     if image:
         msg.update(type="image", image=os.path.abspath(image))
     d = room_dir(room)
-    with open(d / "chat.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        fd = os.open(d / "chat.jsonl", os.O_WRONLY | os.O_APPEND)
+    with locked(d):
+        fd = os.open(d / "chat.jsonl", os.O_WRONLY | os.O_APPEND | getattr(os, "O_BINARY", 0))
         try:
             os.write(fd, (json.dumps(msg, ensure_ascii=False) + "\n").encode())
         finally:
@@ -56,8 +116,7 @@ def claims(room):
 def claim(room, who, task, release=False):
     task, who = " ".join(task.lower().split()), ident(who)
     d = room_dir(room)
-    with open(d / "chat.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked(d):
         held = claims(room)
         owner = held.get(task)
         if owner not in (None, who) or (release and owner is None):
