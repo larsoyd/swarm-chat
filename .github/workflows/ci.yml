@@ -32,6 +32,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick fonts-liberation
           python -m pip install "pillow==$PILLOW" ruff==0.17.6
+      - name: Versions
+        run: python -c "import sys, tkinter, PIL; print('python', sys.version.split()[0], 'tk', tkinter.Tcl().eval('info patchlevel'), 'pillow', PIL.__version__)"
       - name: Lint
         run: ruff check --isolated --select E9,F .
       - name: Tests
@@ -54,6 +56,8 @@ jobs:
       - name: Install build tools
         timeout-minutes: 5
         run: python -m pip install "pillow==$env:PILLOW" pyinstaller==6.22.3
+      - name: Versions
+        run: python -c "import sys, tkinter, PIL; print('python', sys.version.split()[0], 'tk', tkinter.Tcl().eval('info patchlevel'), 'pillow', PIL.__version__)"
       - name: Tests from source
         timeout-minutes: 10
         run: python test_swarm.py -v
