@@ -948,6 +948,8 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(chat_pid(meta["pgid"]), pid)
         (skill / "emotes.py").write_text(good)
         wait_for(lambda: self.wlog().count("[chat] start") == 3, 10, "reload once fixed")
+        # the start line is logged before the new window maps
+        wait_for(lambda: window_ids(self.x.display, "swarm: g"), 10, "window back after the fixed reload")
         wid = window_ids(self.x.display, "swarm: g")[0]
         subprocess.run(["xdotool", "key", "--window", wid, "F5"], env=xenv, timeout=10)
         wait_for(lambda: self.wlog().count("[chat] start") == 4, 10, "F5 reload")
