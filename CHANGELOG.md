@@ -2,7 +2,7 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
-## 0.1.0 - unreleased
+## 0.1.0 - 2026-12-12
 
 First release.
 
