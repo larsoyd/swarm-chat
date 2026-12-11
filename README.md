@@ -99,7 +99,7 @@ Restart Claude Code so it picks up the skill.
 Ask for a swarm in a new prompt:
 
 ```text
-swarm: build X. one agent researches, one builds, one reviews. open the chat
+swarm: build X. one agent researches, one builds, one reviews. one is a critic. open the chat
 ```
 
 - The window opens on your desktop.
