@@ -239,7 +239,10 @@ class TestCli(RoomCase):
         code = "import swarmlib; print(swarmlib.root())"
         out = subprocess.run([sys.executable, "-c", code], env=env, cwd=HERE, capture_output=True, text=True,
                              timeout=30).stdout.strip()
-        want = Path(tempfile.gettempdir(), "claude", "swarm") if swarmlib.WINDOWS else Path(f"/tmp/claude-{os.getuid()}/swarm")
+        if swarmlib.WINDOWS:
+            want = Path(tempfile.gettempdir(), "claude", "swarm")
+        else:
+            want = Path(f"/tmp/claude-{os.getuid()}/swarm")
         self.assertEqual(Path(out), want)
 
 
@@ -830,7 +833,8 @@ class TestWindow(unittest.TestCase):
         for px in (72, 36):
             with Image.open(HERE / "badges" / f"clanker-default-{px}.png") as im:
                 raw = im.convert("RGBA").tobytes()
-            want += [px, px] + [raw[i + 3] << 24 | raw[i] << 16 | raw[i + 1] << 8 | raw[i + 2] for i in range(0, len(raw), 4)]
+            argb = [raw[i + 3] << 24 | raw[i] << 16 | raw[i + 1] << 8 | raw[i + 2] for i in range(0, len(raw), 4)]
+            want += [px, px] + argb
         self.assertEqual((len(vals), vals[:2], vals[2 + 72 * 72:4 + 72 * 72]), (len(want), [72, 72], [36, 36]))
         self.assertEqual(vals, want, "icon pixels differ from the clanker-default badge")
 
