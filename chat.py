@@ -196,6 +196,9 @@ class Chat:
         self.size = self.base = a.font_size
         self.tk = root = tk.Tk(className="swarm-chat")
         root.geometry(a.geometry or "720x680")
+        self.icons = [tk.PhotoImage(file=emotes.BADGE_DIR / f"clanker-default-{px}.png") for px in (72, 36)]
+        root.iconphoto(True, *self.icons)
+        log("icon badge=clanker-default sizes=72,36")
         root.configure(bg=WINDOW)
         self.font = tkfont.Font(family=FAMILY, size=self.size)
         self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")

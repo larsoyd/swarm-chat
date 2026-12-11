@@ -21,6 +21,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName=swarm-chat {#AppVersion}
 SetupLogging=yes
+SetupIconFile=..\..\build\swarm.ico
+UninstallDisplayIcon={app}\swarm.exe
 
 [Files]
 Source: "..\..\dist\swarm\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -43,6 +45,8 @@ begin
 end;
 
 function InitializeSetup(): Boolean;
+var
+  Found: Boolean;
 begin
   // a git checkout in the skills folder belongs to the user, never install over it
   Result := not DirExists(ExpandConstant('{%USERPROFILE}\.claude\skills\swarm-chat\.git'));
@@ -51,8 +55,9 @@ begin
       mbError, MB_OK, IDOK);
     Exit;
   end;
-  Log('claude code found=' + IntToStr(Ord(ClaudeFound())));
-  if not ClaudeFound() then
+  Found := ClaudeFound();
+  Log('claude code found=' + IntToStr(Ord(Found)));
+  if not Found then
     Result := SuppressibleMsgBox('Claude Code was not found. swarm-chat is a Claude Code skill and needs it to run.'
       + #13#10#13#10 + 'Install Claude Code from https://code.claude.com/docs/en/setup'
       + #13#10#13#10 + 'Install swarm-chat anyway?', mbConfirmation, MB_YESNO, IDYES) = IDYES;

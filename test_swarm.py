@@ -642,6 +642,10 @@ class TestWindowLife(unittest.TestCase):
         except AssertionError as e:
             raise AssertionError(f"{e}, window.log:\n{self.log.read_text(errors='replace')[-2000:]}") from None
 
+    def test_window_icon_set(self):
+        self.start()
+        self.assertIn("[chat] icon badge=clanker-default sizes=72,36", self.log.read_text(errors="replace"))
+
     def test_clanker_badge_loads_from_disk(self):
         self.start()
         self.assertEqual(run("post", "--room", "life", "--as", "otter", "fresh paint", env=self.env).returncode, 0)
@@ -812,6 +816,22 @@ class TestWindow(unittest.TestCase):
         time.sleep(1)
         self.shot(str(Path(SHOT).with_name("swarm-chatterino.png")))
         self.assertNotIn("Traceback", self.wlog())
+
+    def test_window_icon_is_default_clanker(self):
+        from PIL import Image
+        self.start()
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        out = subprocess.run(["xprop", "-id", wid, "-notype", "32c", "_NET_WM_ICON"], capture_output=True, text=True,
+                             env=dict(os.environ, DISPLAY=self.x.display), timeout=10).stdout
+        self.assertIn("=", out, f"no _NET_WM_ICON on the window: {out!r}")
+        vals = [int(v) for v in out.split("=", 1)[1].replace(",", " ").split()]
+        want = []
+        for px in (72, 36):
+            with Image.open(HERE / "badges" / f"clanker-default-{px}.png") as im:
+                rgba = im.convert("RGBA").getdata()
+            want += [px, px] + [a << 24 | r << 16 | g << 8 | b for r, g, b, a in rgba]
+        self.assertEqual((len(vals), vals[:2], vals[2 + 72 * 72:4 + 72 * 72]), (len(want), [72, 72], [36, 36]))
+        self.assertEqual(vals, want, "icon pixels differ from the clanker-default badge")
 
     def test_badges_before_names(self):
         import emotes
