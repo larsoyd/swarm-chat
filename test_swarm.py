@@ -76,6 +76,25 @@ class TestCli(RoomCase):
             self.assertIn("refused", r.stderr, name)
         self.assertEqual((Path(self.root) / "imp" / "chat.jsonl").read_text(), "")
 
+    def test_claim_is_first_come_and_refuses_others(self):
+        run("start", "--room", "job", "--no-window", env=self.env)
+        r = run("claim", "--room", "job", "--as", "ink", "swap gif", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = run("claim", "--room", "job", "--as", "manager", "  Swap  GIF ", env=self.env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refused: 'swap gif' is claimed by ink", r.stderr)
+        self.assertEqual(run("claim", "--room", "job", "--as", "ink", "swap gif", env=self.env).returncode, 0)
+        self.assertIn("swap gif\tink", run("claims", "--room", "job", env=self.env).stdout)
+        r = run("release", "--room", "job", "--as", "manager", "swap gif", env=self.env)
+        self.assertIn("refused", r.stderr)
+        self.assertEqual(run("release", "--room", "job", "--as", "ink", "swap gif", env=self.env).returncode, 0)
+        self.assertEqual(run("claim", "--room", "job", "--as", "manager", "swap gif", env=self.env).returncode, 0)
+        log = (Path(self.root) / "job" / "chat.jsonl").read_text()
+        self.assertIn('"text": "claimed swap gif"', log)
+        self.assertEqual(log.count("claimed swap gif"), 2)
+        self.assertIn("refused", run("claim", "--room", "job", "--as", "THE_BOSS", "x", env=self.env).stderr)
+        self.assertIn("is not claimed", run("release", "--room", "job", "--as", "ink", "nothing", env=self.env).stderr)
+
     def test_cursor_delivers_each_message_once(self):
         self.post("ada", "hello, i own the parser")
         self.post("bix", "hi, taking tests")
@@ -214,9 +233,9 @@ SEVENTV = {"emotes": [
     {"id": "e4", "name": "Banned", "flags": 0, "data": {"flags": 1 << 24, "host": {"url": "//cdn.7tv.app/emote/e4"}}}]}
 
 
-def tiny_image(path, colour, frames=1, durations=None):
+def tiny_image(path, colour, frames=1, durations=None, size=28):
     from PIL import Image
-    imgs = [Image.new("RGBA", (28, 28), (colour[0], colour[1], (colour[2] + 60 * i) % 256, 255)) for i in range(frames)]
+    imgs = [Image.new("RGBA", (size, size), (colour[0], colour[1], (colour[2] + 60 * i) % 256, 255)) for i in range(frames)]
     if frames > 1:
         imgs[0].save(path, save_all=True, append_images=imgs[1:], duration=durations or [40] * frames, loop=0, disposal=2)
     else:
@@ -230,6 +249,12 @@ class TestEmotes(unittest.TestCase):
         self.em = emotes
         self.dir = Path(tempfile.mkdtemp(prefix="swarm-emotes-"))
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def test_twitch_smileys_are_emotes(self):
+        for code in (":)", ";)", ":D", "<3", "B)", ":P", ";P", "o_O", ":\\"):
+            self.assertIn(code, self.em.TWITCH, code)
+        got = self.em.tokenize("nice ;) <3", set(self.em.TWITCH))
+        self.assertEqual(got, [("nice ", False), (";)", True), (" ", False), ("<3", True)])
 
     def test_tokenize_exact_case_sensitive(self):
         codes = {"Kappa", "LUL", "c!"}
@@ -354,6 +379,13 @@ class TestEmotes(unittest.TestCase):
         self.assertEqual(len(still), 1)
         self.assertEqual(still[0][0].size, (21, 21))
 
+    def test_frames_keep_native_size_when_scaled(self):
+        from PIL import Image
+        smiley = self.dir / "s.png"
+        Image.new("RGBA", (48, 36), (9, 9, 9, 255)).save(smiley)
+        self.assertEqual(self.em.frames(smiley, scale=0.5)[0][0].size, (24, 18))
+        self.assertEqual(self.em.frames(smiley, scale=16 / 11 / 2)[0][0].size, (35, 26))
+
     def test_frame_at_cycles(self):
         d = [100, 50, 100]
         self.assertEqual([self.em.frame_at(d, t) for t in (0, 99, 100, 149, 150, 249, 250, 260)],
@@ -381,6 +413,36 @@ class TestEmotes(unittest.TestCase):
         self.assertEqual(got[0][0].getpixel((20, 10)), (255, 0, 0, 255))
         self.assertEqual(got[1][0].getpixel((20, 10)), (0, 0, 255, 255))
         self.assertEqual(got[1][0].getpixel((2, 10)), (255, 0, 0, 255))
+
+    def test_fit_keeps_every_frame(self):
+        from PIL import Image
+        gif = self.dir / "big.gif"
+        imgs = [Image.new("RGB", (800, 600), c) for c in ((250, 0, 0), (0, 250, 0), (0, 0, 250))]
+        imgs[0].save(gif, save_all=True, append_images=imgs[1:], duration=[50, 0, 300], loop=0)
+        got = self.em.fit(gif, 420, 300)
+        self.assertEqual([f[0].size for f in got], [(400, 300)] * 3)
+        self.assertEqual([f[1] for f in got], [50, 100, 300])
+        self.assertEqual([f[0].getpixel((200, 150))[:3] for f in got], [(250, 0, 0), (0, 250, 0), (0, 0, 250)])
+        webp = self.dir / "small.webp"
+        imgs = [Image.new("RGBA", (60, 40), c) for c in ((9, 9, 9, 255), (99, 99, 99, 255))]
+        imgs[0].save(webp, save_all=True, append_images=imgs[1:], duration=[70, 80], loop=0, lossless=True)
+        got = self.em.fit(webp, 420, 300)
+        self.assertEqual([(f[0].size, f[1]) for f in got], [((60, 40), 70), ((60, 40), 80)], "never enlarged")
+        still = self.em.fit(tiny_image(self.dir / "s.png", (1, 2, 3), size=500), 420, 300)
+        self.assertEqual([(f[0].size, f[1]) for f in still], [((300, 300), 100)])
+
+    def test_matches_prefix_then_substring(self):
+        codes = dict.fromkeys(["Kappa", "KappaPride", "kappaRoss", "Kappu", "PogChamp", "Clap", "catJAM", "CATS",
+                               "EZ", "LUL", "OMEGALUL", "KEKLUL", ":)"])
+        self.assertEqual(self.em.matches("kap", codes), ["Kappa", "KappaPride", "kappaRoss", "Kappu"])
+        self.assertEqual(self.em.matches("KAPPAP", codes), ["KappaPride"])
+        self.assertEqual(self.em.matches("ca", codes), ["catJAM", "CATS"])
+        self.assertEqual(self.em.matches("lul", codes, inner=True), ["LUL", "KEKLUL", "OMEGALUL"])
+        self.assertEqual(self.em.matches("am", codes, inner=True), ["catJAM", "PogChamp"])
+        self.assertEqual(self.em.matches("a", codes, inner=True, cap=3), ["catJAM", "CATS", "Clap"])
+        self.assertEqual(self.em.matches("e", codes, inner=True), ["EZ", "KappaPride", "KEKLUL", "OMEGALUL"])
+        self.assertEqual(self.em.matches("", codes), [])
+        self.assertEqual(self.em.matches("zzz", codes, inner=True), [])
 
 
 class TestBadges(unittest.TestCase):
@@ -494,6 +556,10 @@ def pgid_alive(pgid):
     return str(pgid) in r.stdout.split()
 
 
+MAGENTA = lambda p: p[0] > 200 and p[1] < 60
+CYAN = lambda p: p[0] < 60 and p[1] > 200 and p[2] > 200
+
+
 class TestWindow(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="swarm-gui-")
@@ -543,11 +609,12 @@ class TestWindow(unittest.TestCase):
 
     def emote_fixture(self):
         d = Path(self.env["SWARM_EMOTE_CACHE"])
-        cat = tiny_image(d / "cat.gif", (255, 0, 255), frames=3, durations=[40, 70, 110])
-        clap = tiny_image(d / "clap.png", (0, 255, 255))
+        # remote emotes are fetched at 2x, so fixtures are 56 px for a 28 px emote
+        cat = tiny_image(d / "cat.gif", (255, 0, 255), frames=3, durations=[40, 70, 110], size=56)
+        clap = tiny_image(d / "clap.png", (0, 255, 255), size=56)
         from PIL import Image
-        hat = Image.new("RGBA", (28, 28))
-        hat.paste((255, 255, 0, 255), (0, 0, 28, 8))
+        hat = Image.new("RGBA", (56, 56))
+        hat.paste((255, 255, 0, 255), (0, 0, 56, 16))
         hat.save(d / "hat.png")
         import emotes
         emotes.save_index(d, {"ts": time.time(), "providers": {
@@ -584,6 +651,7 @@ class TestWindow(unittest.TestCase):
         cyan = sum(1 for p in a.get_flattened_data() if p[0] < 60 and p[1] > 200 and p[2] > 200)
         yellow = sum(1 for p in a.get_flattened_data() if p[0] > 200 and p[1] > 200 and p[2] < 60)
         self.assertGreater(magenta, 3 * 28 * 28 * 0.8, "three catJAM images")
+        self.assertIn("key=catJAM frames=3 size=46x46", self.wlog())
         self.assertGreater(cyan, 28 * 28 * 0.3, "Clap image under the hat")
         self.assertGreater(yellow, 28 * 6, "zero width hat over Clap")
         hat, clap = self.columns(a, lambda p: p[0] > 200 and p[1] > 200 and p[2] < 60), \
@@ -787,6 +855,236 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: self.wlog().count("[chat] image shown") >= 4, 10, "thumbnails after reload")
         wait_for(self.image_fully_visible, 3, "bottom after reload")
         self.assertNotIn("Traceback", self.wlog())
+
+    def test_gif_posts_animate(self):
+        from PIL import Image
+        colours = [(200, 10, 10), (10, 10, 200), (200, 200, 10)]
+        gif = Path(self.root, "anim.gif")
+        imgs = [Image.new("RGB", (800, 600), c) for c in colours]
+        imgs[0].save(gif, save_all=True, append_images=imgs[1:], duration=[90, 90, 90], loop=0)
+        webp = Path(self.root, "anim.webp")
+        imgs = [Image.new("RGBA", (200, 100), c + (255,)) for c in ((90, 0, 90), (0, 90, 90))]
+        imgs[0].save(webp, save_all=True, append_images=imgs[1:], duration=[60, 60], loop=0, lossless=True)
+        opened = Path(self.root, "opened.txt")
+        opener = Path(self.root, "fake-open")
+        opener.write_text(f"#!/bin/sh\nprintf '%s' \"$1\" > {opened}\n")
+        opener.chmod(0o755)
+        self.env["SWARM_OPEN"] = str(opener)
+        self.start()
+        swarmlib.post("g", "pixel", "it moves", image=str(gif))
+        swarmlib.post("g", "spray", "", image=str(webp))
+        wait_for(lambda: self.wlog().count("[chat] image shown") >= 2, 10, "both thumbnails")
+        self.assertIn(f"[chat] image shown path={gif} size=400x300 frames=3", self.wlog())
+        self.assertIn(f"[chat] image shown path={webp} size=200x100 frames=2", self.wlog())
+        seen, webps = set(), set()
+        for i in range(8):
+            im = self.shot(f"{self.root}/g{i}.png")
+            px = im.load()
+            grid = [px[x, y] for x in range(0, im.width, 4) for y in range(0, im.height, 4)]
+            seen |= {c for c in colours if grid.count(c) > 400 * 300 / 16 * 0.9}
+            webps |= {c for c in ((90, 0, 90), (0, 90, 90)) if grid.count(c) > 200 * 100 / 16 * 0.9}
+            time.sleep(0.07)
+        self.assertGreaterEqual(len(seen), 2, f"gif frames should cycle, saw {seen}")
+        self.assertEqual(len(webps), 2, f"webp frames should cycle, saw {webps}")
+        px = im.load()
+        pts = [(x, y) for x in range(im.width) for y in range(im.height) if px[x, y] in colours]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        self.assertEqual((max(xs) - min(xs) + 1, max(ys) - min(ys) + 1), (400, 300), "frame fits 420x300")
+        self.assertEqual(len(pts), 400 * 300, "one whole frame")
+        cx, cy = (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+        xenv = dict(os.environ, DISPLAY=self.x.display)
+        subprocess.run(["xdotool", "mousemove", "--sync", str(cx), str(cy), "click", "1"], env=xenv, timeout=10)
+        wait_for(lambda: opened.exists() and opened.read_text() == str(gif), 5, "click opens the gif")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def qx_fixture(self, n):
+        # codes no twitch global contains, so nothing here reaches the network
+        d = Path(self.env["SWARM_EMOTE_CACHE"])
+        self.env["https_proxy"] = self.env["http_proxy"] = "http://127.0.0.1:9"
+        cat = tiny_image(d / "qxcat.gif", (255, 0, 255), frames=3, durations=[40, 70, 110], size=56)
+        clap = tiny_image(d / "qxclap.png", (0, 255, 255), size=56)
+        b = tiny_image(d / "aqxb.png", (255, 255, 0), size=56)
+        grey = tiny_image(d / "grey.png", (90, 90, 90), size=56)
+        bttv = {"qxCat": [cat.as_uri(), False], "QXclap": [clap.as_uri(), False], "aqxB": [b.as_uri(), False]}
+        bttv.update({f"qxN{i:02}": [grey.as_uri(), False] for i in range(n)})
+        import emotes
+        emotes.save_index(d, {"ts": time.time(), "providers": {"bttv": bttv}})
+
+    def keys(self, *keys):
+        subprocess.run(["xdotool", "key", "--delay", "60", *keys], env=dict(os.environ, DISPLAY=self.x.display),
+                       timeout=20)
+        time.sleep(0.2)
+
+    def type(self, text):
+        subprocess.run(["xdotool", "type", "--delay", "40", text], env=dict(os.environ, DISPLAY=self.x.display),
+                       timeout=20)
+        time.sleep(0.3)
+
+    def focus(self):
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        subprocess.run(["xdotool", "windowfocus", "--sync", wid], env=dict(os.environ, DISPLAY=self.x.display),
+                       timeout=10)
+
+    def boss_texts(self):
+        log = Path(self.root, "g", "chat.jsonl")
+        return [m["text"] for m in map(json.loads, log.read_text().splitlines()) if m["from"] == "boss"]
+
+    def sent(self, text, n):
+        self.keys("Return")
+        wait_for(lambda: len(self.boss_texts()) >= n, 5, f"boss message {n}: {text!r}")
+        self.assertEqual(self.boss_texts()[n - 1], text)
+
+    def test_tab_completes_emotes_and_names(self):
+        self.qx_fixture(0)
+        self.start()
+        for who in ("ada", "bix", "bob"):
+            self.post(who, f"{who} checking in")
+        wait_for(lambda: "shown bob: bob checking in" in self.wlog(), 5, "senders shown")
+        self.focus()
+        self.type("qx")
+        self.keys("Tab", "Tab", "Tab", "shift+Tab")
+        self.type("hi")
+        self.sent("QXclap hi", 1)
+        self.type("QXC")
+        self.keys("Tab")
+        self.type("ok")
+        self.sent("qxCat ok", 2)
+        self.type("qx")
+        self.keys("shift+Tab")
+        self.sent("QXclap", 3)
+        self.type("yo @B")
+        self.keys("Tab", "Tab")
+        self.type("go")
+        self.sent("yo @bob go", 4)
+        self.type("@a")
+        self.keys("Tab")
+        self.type("qx")
+        self.keys("Tab")
+        self.sent("@ada qxCat", 5)
+        self.keys("Tab")
+        self.type("nothing")
+        self.keys("Tab")
+        self.type("!")
+        self.sent("nothing!", 6)
+        self.assertNotIn("Traceback", self.wlog())
+
+    def popup_shot(self, name):
+        im = self.shot(str(Path(SHOT).with_name(name)))
+        px = im.load()
+        box = lambda f: [(x, y) for x in range(im.width) for y in range(im.height) if f(px[x, y])]
+        return im, box
+
+    def test_colon_popup(self):
+        self.qx_fixture(40)
+        self.start()
+        self.focus()
+        xenv = dict(os.environ, DISPLAY=self.x.display)
+        subprocess.run(["xdotool", "mousemove", "--sync", "1000", "760"], env=xenv, timeout=10)
+        self.type(":q")
+        self.assertNotIn("[chat] popup", self.wlog())
+        self.type("x")
+        wait_for(lambda: "[chat] popup query=qx shown=30 top=qxCat,QXclap,qxN00" in self.wlog(), 5, "popup for :qx")
+        wait_for(lambda: "[emotes] loaded key=pop:qxCat frames=3 size=47x47" in self.wlog(), 10, "big popup emote")
+        time.sleep(0.5)
+        im, box = self.popup_shot("swarm-popup.png")
+        cat, clap = box(MAGENTA), box(CYAN)
+        xs, ys = [p[0] for p in cat], [p[1] for p in cat]
+        self.assertEqual((max(xs) - min(xs) + 1, max(ys) - min(ys) + 1), (47, 47), "qxCat at 32 px times zoom")
+        self.assertTrue(clap and min(p[1] for p in clap) > max(ys), "QXclap row under qxCat")
+        px = im.load()
+        entry = [y for y in range(im.height) if px[100, y] == (0x24, 0x24, 0x24)]
+        self.assertTrue(entry and max(p[1] for p in clap) < min(entry), "popup sits above the input box")
+        self.assertEqual(px[max(xs) + 200, min(ys) + 20], (0x3a, 0x3a, 0x3a), "first row selected")
+        self.assertIn((0x91, 0x46, 0xff), {px[x, min(ys) + 20] for x in range(min(xs))}, "accent bar on the pick")
+        self.assertNotIn((0x91, 0x46, 0xff), {px[x, min(clap)[1] + 20] for x in range(min(xs))}, "one accent bar")
+        thumb = [x for x in range(max(xs) + 400, 700) for y in range(min(ys), min(entry)) if px[x, y] == (0x57, 0x57, 0x57)]
+        self.assertGreater(len(thumb), 200, "scrollbar shows 30 rows do not fit")
+        rows = [px[max(xs) + 200, min(p[1] for p in clap) + k * (min(p[1] for p in clap) - min(ys)) + 20] for k in range(3)]
+        self.assertEqual(set(rows), {(0x19, 0x19, 0x19), (0x22, 0x22, 0x22)}, f"rows alternate {rows}")
+        self.assertEqual(rows[0], rows[2], f"rows alternate {rows}")
+        y = min(p[1] for p in clap) + (min(p[1] for p in clap) - min(ys)) + 20
+        subprocess.run(["xdotool", "mousemove", "--sync", str(max(xs) + 300), str(y)], env=xenv, timeout=10)
+        time.sleep(0.3)
+        im, _ = self.popup_shot("swarm-popup-hover.png")
+        self.assertEqual(im.load()[max(xs) + 200, y], (0x2e, 0x2e, 0x2e), "hover lights the row under the mouse")
+        subprocess.run(["xdotool", "mousemove", "--sync", "1000", "760"], env=xenv, timeout=10)
+        self.keys("Down", "Return")
+        self.assertIn("[chat] popup closed", self.wlog())
+        self.type("go")
+        self.sent("QXclap go", 1)
+        self.type("hey :qxb")
+        wait_for(lambda: "[chat] popup query=qxb shown=1 top=aqxB" in self.wlog(), 5, "substring match")
+        self.keys("Tab")
+        self.type(":qx")
+        wait_for(lambda: self.wlog().count("[chat] popup query=qx ") == 3, 5, "popup again")
+        self.keys("Escape")
+        time.sleep(0.3)
+        _, box = self.popup_shot("swarm-popup-esc.png")
+        self.assertEqual(box(MAGENTA), [], "Esc hides the popup")
+        self.keys("BackSpace", "BackSpace", "BackSpace")
+        self.sent("hey aqxB", 2)
+        self.type(":qxzz")
+        self.assertEqual(self.wlog().count("[chat] popup closed"), 4, self.wlog()[-800:])
+        self.keys(*["BackSpace"] * 5)
+        n = self.wlog().count("[chat] popup query=qx ")
+        self.type(":qx")
+        wait_for(lambda: self.wlog().count("[chat] popup query=qx ") == n + 1, 5, "popup for the mouse")
+        time.sleep(0.5)
+        self.keys("ctrl+plus")
+        wait_for(lambda: "[emotes] loaded key=pop:qxCat frames=3 size=49x49" in self.wlog(), 10, "popup follows zoom")
+        time.sleep(0.5)
+        _, box = self.popup_shot("swarm-popup-zoom.png")
+        clap = box(CYAN)
+        self.assertTrue(clap, "QXclap visible after zoom")
+        clap = [p for p in clap if p[1] > max(q[1] for q in clap) - 60]
+        cx, cy = sum(p[0] for p in clap) // len(clap), sum(p[1] for p in clap) // len(clap)
+        subprocess.run(["xdotool", "mousemove", "--sync", str(cx + 150), str(cy), "click", "1"],
+                       env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        time.sleep(0.3)
+        self.type("x")
+        self.sent("QXclap x", 3)
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_selection_visible_with_text_cursor(self):
+        self.start()
+        self.post("ada", "select this whole line of words please")
+        self.post("bix", "and this one is not selected")
+        wait_for(lambda: "shown bix:" in self.wlog(), 5, "messages")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/pre.png")
+        px = im.load()
+        ys = [y for y in range(60) if px[30, y] == (0x19, 0x19, 0x19)]
+        y = (min(ys) + max(ys)) // 2
+        xenv = dict(os.environ, DISPLAY=self.x.display)
+        subprocess.run(["xdotool", "mousemove", "--sync", "5", str(y), "mousedown", "1", "mousemove", "--sync", "400",
+                        str(y), "mousemove", "--sync", "690", str(y), "mouseup", "1"], env=xenv, timeout=10)
+        time.sleep(0.4)
+        im = self.shot(str(Path(SHOT).with_name("swarm-select.png")))
+        px = im.load()
+        sel = [(x, yy) for x in range(im.width) for yy in range(min(ys), max(ys) + 1) if px[x, yy] == (0x50, 0x50, 0x50)]
+        self.assertGreater(len(sel), 300 * (max(ys) - min(ys)) // 2, "selection background shows over the row")
+        xs = [p[0] for p in sel]
+        bright = [1 for x in range(min(xs), max(xs)) for yy in range(min(ys), max(ys) + 1) if min(px[x, yy]) > 200]
+        self.assertGreater(len(bright), 100, "selected text stays light")
+        named = [1 for x in range(min(xs), max(xs)) for yy in range(min(ys), max(ys) + 1)
+                 if max(px[x, yy]) - min(px[x, yy]) > 120 and x > 105]
+        self.assertGreater(len(named), 50, "the sender name keeps its colour")
+        self.assertNotIn((0x50, 0x50, 0x50), {px[x, max(ys) + 20] for x in range(im.width)}, "next row untouched")
+        old = os.environ.get("DISPLAY")
+        os.environ["DISPLAY"], os.environ["SWARM_EMOTE_CACHE"] = self.x.display, self.env["SWARM_EMOTE_CACHE"]
+        try:
+            import argparse
+            import chat
+            c = chat.Chat(argparse.Namespace(dir=self.root + "/g", room="g", font_size=16, geometry=None, pin=False,
+                                             max_hours=0.01, poll_ms=300))
+            self.assertEqual(c.text.cget("cursor"), "xterm", "text cursor over the chat")
+            c.tk.destroy()
+        finally:
+            os.environ.pop("SWARM_EMOTE_CACHE")
+            if old is None:
+                os.environ.pop("DISPLAY")
+            else:
+                os.environ["DISPLAY"] = old
 
     def test_stop_kills_window(self):
         self.start()

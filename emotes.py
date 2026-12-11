@@ -26,6 +26,8 @@ TWITCH_CDN = "https://static-cdn.jtvnw.net/emoticons/v2/{}/default/dark/2.0"
 # bttv flags no overlays in its api, these globals are the zero width ones
 BTTV_ZERO_WIDTH = {"SoSnowy", "IceCold", "SantaHat", "TopHat", "ReinDeer", "CandyCane", "cvMask", "cvHazmat"}
 TWITCH = {
+    ":)": 1, ":(": 2, ":D": 3, ">(": 4, ":z": 5, "o_O": 6, "B)": 7, ":o": 8, "<3": 9, ":\\": 10, ";)": 11,
+    ":P": 12, ";P": 13, "R)": 14,
     "Kappa": 25, "LUL": 425618, "PogChamp": 305954156, "Kreygasm": 41, "4Head": 354, "ResidentSleeper": 245,
     "NotLikeThis": 58765, "SeemsGood": 64138, "Jebaited": 114836, "WutFace": 28087, "DansGame": 33,
     "SwiftRage": 34, "PJSalt": 36, "FailFish": 360, "HeyGuys": 30259, "VoHiYo": 81274, "CoolCat": 58127,
@@ -40,7 +42,13 @@ TWITCH = {
 # popular channel emotes the bots like, fetched like globals
 EXTRA = {"catJAM": ["https://cdn.7tv.app/emote/01F6MQ33FG000FFJ97ZB8MWV52/2x.webp", False],
          "OMEGALUL": ["https://cdn.frankerfacez.com/emote/128054/2", False],
-         "KEKW": ["https://cdn.frankerfacez.com/emote/381875/2", False]}
+         "KEKW": ["https://cdn.frankerfacez.com/emote/381875/2", False],
+         "PogU": ["https://cdn.frankerfacez.com/emote/422810/2", False],
+         "Sadge": ["https://cdn.frankerfacez.com/emote/425196/2", False],
+         "monkaW": ["https://cdn.frankerfacez.com/emote/214681/2", False],
+         "PepeHands": ["https://cdn.frankerfacez.com/emote/231552/2", False],
+         "Pepega": ["https://cdn.frankerfacez.com/emote/243789/2", False],
+         "5Head": ["https://cdn.frankerfacez.com/emote/239504/2", False]}
 
 
 BADGES = {
@@ -228,9 +236,10 @@ def fix_duration(ms):
     return 100 if not ms or ms <= 10 else int(ms)
 
 
-def frames(path, height):
+def frames(path, height=None, scale=None):
     from PIL import Image, ImageSequence
     with Image.open(path) as im:
+        height = height or max(1, round(im.height * scale))
         out = []
         for f in ImageSequence.Iterator(im):
             f = f.convert("RGBA")
@@ -240,12 +249,21 @@ def frames(path, height):
 
 
 def fit(path, width, height):
-    # first frame only, shrunk to fit the box, never enlarged
+    # every frame, shrunk to fit the box, never enlarged
     from PIL import Image
     with Image.open(path) as im:
-        im = im.convert("RGBA")
-        im.thumbnail((width, height), Image.LANCZOS)
-        return [(im, 100)]
+        scale = min(1, width / im.width, height / im.height)
+    return frames(path, scale=scale)
+
+
+def matches(word, codes, inner=False, cap=None):
+    # prefix hits first, then codes that only contain the word
+    w = word.lower()
+    if not w:
+        return []
+    hits = sorted((c for c in codes if w in c.lower() and (inner or c.lower().startswith(w))),
+                  key=lambda c: (not c.lower().startswith(w), c.lower(), c))
+    return hits[:cap]
 
 
 def frame_at(durations, t_ms):

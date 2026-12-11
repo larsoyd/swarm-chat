@@ -48,6 +48,32 @@ def post(room, sender, text, to=None, kind="msg", image=None):
     return msg
 
 
+def claims(room):
+    f = room_dir(room) / "claims.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def claim(room, who, task, release=False):
+    task, who = " ".join(task.lower().split()), ident(who)
+    d = room_dir(room)
+    with open(d / "chat.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        held = claims(room)
+        owner = held.get(task)
+        if owner not in (None, who) or (release and owner is None):
+            raise SystemExit(f"refused: {task!r} is claimed by {owner}" if owner else f"refused: {task!r} is not claimed")
+        if release:
+            del held[task]
+        else:
+            held[task] = who
+        tmp = d / "claims.json.tmp"
+        tmp.write_text(json.dumps(held, indent=1))
+        os.replace(tmp, d / "claims.json")
+    if owner is None or release:
+        post(room, who, ("released " if release else "claimed ") + task)
+    return task
+
+
 def read_from(path, offset):
     # only whole lines, a half written tail waits for the next read
     with open(path, "rb") as f:

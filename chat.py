@@ -19,6 +19,7 @@ import swarmlib as lib  # noqa: E402
 # chatterino dark theme
 WINDOW, ROW, ALT, FG, DIM = "#111111", "#191919", "#222222", "#ffffff", "#8c7f7f"
 INPUT, BORDER, HINT, THUMB = "#242424", "#333333", "#5d5555", "#575757"
+PICKED, HOVER, ACCENT, POP_ROWS, POP_CAP = "#3a3a3a", "#2e2e2e", "#9146ff", 7, 30
 MENTION = ("#4c2c31", "#503035")
 OWN = ("#0e4371", "#134876")
 # twitch default name colours as chatterino shows them on dark
@@ -60,7 +61,12 @@ class Emotes:
                     path = Path(url) if url.startswith("/") else emotes.image_file(self.dir, url)
                     if path is None:
                         raise OSError(f"no image at {url}")
-                    layers.append(emotes.frames(path, height))
+                    if key[0].startswith(("badge:", "pop:")):
+                        layers.append(emotes.frames(path, height))
+                    else:
+                        # emotes keep their own size like chatterino, remote ones are fetched at 2x
+                        src = 1 if url.startswith("/") else 2
+                        layers.append(emotes.frames(path, scale=height / 28 / src))
                 fr = layers[0]
                 for top in layers[1:]:
                     fr = emotes.stack(fr, top)
@@ -70,7 +76,8 @@ class Emotes:
                 self.done.put(("img", key, None, gen, 0))
 
     def height(self, key):
-        return round((18 if key[0].startswith("badge:") else 28) * self.view.size / BASE_PT)
+        kind = key[0].partition(":")[0]
+        return round({"badge": 18, "pop": 32}.get(kind, 28) * self.view.size / BASE_PT)
 
     def request(self, key, urls):
         self.urls[key] = urls
@@ -89,6 +96,14 @@ class Emotes:
             self.photos[key] = tk.PhotoImage(name="badge_" + name)
             self.request(key, [emotes.badge_source(name, self.height(key))])
         return None if key in self.failed else self.photos[key]
+
+    def pop(self, code):
+        # popup rows show every emote at one big height
+        key = ("pop:" + code,)
+        if key not in self.photos:
+            self.photos[key] = tk.PhotoImage()
+            self.request(key, [self.codes[code][0]])
+        return self.photos[key]
 
     def thumb(self, path, ts):
         key = (f"thumb:{ts}:{path}",)
@@ -128,12 +143,12 @@ class Emotes:
                 elif kind == "badge":
                     n = self.view.drop_images(self.photos[key])
                     log(f"badge dropped badge={name} instances={n}")
-                else:
+                elif kind == "thumb":
                     self.view.drop_images(self.photos[key], f"[image missing: {self.paths[key]}]")
                     log(f"image missing path={self.paths[key]}")
                 continue
             if kind == "thumb":
-                log(f"image shown path={self.paths[key]} size={fr[0][0].width}x{fr[0][0].height}")
+                log(f"image shown path={self.paths[key]} size={fr[0][0].width}x{fr[0][0].height} frames={len(fr)}")
             self.frames[key] = ([ImageTk.PhotoImage(f) for f, _ in fr], [d for _, d in fr])
             w, h = fr[0][0].size
             new = key not in self.photos
@@ -146,8 +161,7 @@ class Emotes:
             self.paint(key, 0)
             if new:
                 self.view.swap_in(self.tags[key], photo)
-            if len(fr) > 1:
-                self.ticker.touch(key)
+            self.use(key)
             emotes.log(f"loaded key={' '.join(key)} frames={len(fr)} size={w}x{h} ms={secs * 1000:.0f}")
 
     def paint(self, key, i):
@@ -182,8 +196,8 @@ class Chat:
         scroll = self.scrollbar(root)
         scroll.pack(side="right", fill="y")
         self.text = tk.Text(root, bg=ROW, fg=FG, wrap="word", relief="flat", highlightthickness=0, padx=0, pady=0,
-                            font=self.font, yscrollcommand=scroll.set, state="disabled", cursor="arrow",
-                            selectbackground="#505050", inactiveselectbackground="#505050")
+                            font=self.font, yscrollcommand=scroll.set, state="disabled", cursor="xterm",
+                            selectbackground="#505050", inactiveselectbackground="#505050", selectforeground="")
         self.text.pack(fill="both", expand=True)
         scroll.config(command=self.scrolled)
         self.follow = True
@@ -192,6 +206,7 @@ class Chat:
         self.text.tag_configure("time", foreground=DIM)
         self.text.tag_configure("note", foreground=DIM)
         self.restyle()
+        self.build_popup(root)
         self.emotes = Emotes(self)
         for seq, step in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0)):
             root.bind_all(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
@@ -225,7 +240,7 @@ class Chat:
         tk.Checkbutton(bar, text="pin", variable=self.pin, command=self.toggle_pin, bg=WINDOW, fg=DIM, font=self.small,
                        selectcolor=INPUT, activebackground=WINDOW, activeforeground=FG,
                        highlightthickness=0).pack(side="right", padx=(0, 6))
-        box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
+        self.box = box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
         self.typed = tk.StringVar()
         self.entry = tk.Entry(box, textvariable=self.typed, bg=INPUT, fg=FG, insertbackground=FG, relief="flat",
@@ -233,10 +248,123 @@ class Chat:
         self.entry.pack(fill="x", padx=6, ipady=5)
         self.hint = tk.Label(box, text="Send message as THE_BOSS...", bg=INPUT, fg=HINT, font=self.font)
         self.hint.bind("<Button-1>", lambda _e: self.entry.focus_set())
-        self.typed.trace_add("write", lambda *_: self.show_hint())
+        self.typed.trace_add("write", lambda *_: (self.show_hint(), self.tk.after_idle(self.suggest)))
         self.show_hint()
         self.entry.bind("<Return>", self.send)
+        self.cycle = None
+        # tab completes in place and never moves focus out of the box
+        for seq, fn in (("<Tab>", lambda: self.tab(1)), ("<ISO_Left_Tab>", lambda: self.tab(-1)),
+                        ("<Shift-Tab>", lambda: self.tab(-1)), ("<Up>", lambda: self.step(-1)),
+                        ("<Down>", lambda: self.step(1)), ("<Escape>", self.close_popup)):
+            self.entry.bind(seq, lambda _e, f=fn: f())
         self.entry.focus_set()
+
+    def build_popup(self, root):
+        self.popbox = tk.Frame(root, bg=ROW, highlightthickness=1, highlightbackground=BORDER)
+        self.popbar = ttk.Scrollbar(self.popbox, orient="vertical", style="Chat.Vertical.TScrollbar")
+        self.pop = tk.Text(self.popbox, bg=ROW, fg=FG, relief="flat", wrap="none", cursor="hand2", font=self.font,
+                           highlightthickness=0, padx=0, pady=0, takefocus=0, yscrollcommand=self.popbar.set)
+        self.popbar.configure(command=self.pop.yview)
+        self.pop.pack(side="left", fill="both", expand=True)
+        self.hits, self.picked, self.query = [], 0, None
+        self.pop.tag_configure("hover", background=HOVER, lmargincolor=HOVER)
+        self.pop.tag_configure("pick", background=PICKED, lmargincolor=ACCENT)
+
+    def word(self):
+        cur = self.entry.index("insert")
+        return re.search(r"\S*$", self.entry.get()[:cur])[0], cur
+
+    def replace(self, a, b, text):
+        self.entry.delete(a, b)
+        self.entry.insert(a, text)
+        self.entry.icursor(a + len(text))
+
+    def tab(self, step):
+        if self.query is not None:
+            return self.choose() if step > 0 else self.step(-1)
+        (word, cur), c = self.word(), self.cycle
+        if c and c[:2] == (self.entry.get(), cur):
+            hits, start, i = c[2], c[3], (c[4] + step) % len(c[2])
+        else:
+            if word.startswith("@"):
+                hits = ["@" + n for n in emotes.matches(word[1:], self.agents)]
+            else:
+                hits = emotes.matches(word, self.emotes.codes)
+            if not hits:
+                return "break"
+            start, i = cur - len(word), 0 if step > 0 else len(hits) - 1
+        self.replace(start, cur, hits[i] + " ")
+        self.cycle = (self.entry.get(), self.entry.index("insert"), hits, start, i)
+        return "break"
+
+    def suggest(self):
+        m = re.fullmatch(r":(\w{2,})", self.word()[0])
+        hits = emotes.matches(m[1], self.emotes.codes, inner=True, cap=POP_CAP) if m else []
+        if not hits:
+            self.close_popup()
+        elif m[1] != self.query:
+            self.query, self.hits, self.picked = m[1], hits, 0
+            self.fill()
+            log(f"popup query={m[1]} shown={len(hits)} top={','.join(hits[:3])}")
+
+    def fill(self):
+        p, z = self.pop, self.size / BASE_PT
+        pad, img = round(4 * z), round(32 * z)
+        p.configure(state="normal", tabs=(round(img * 1.25) + 3 * pad,))
+        p.delete("1.0", "end")
+        for i, code in enumerate(self.hits):
+            tags = (f"r{i % 2}", f"p{i}")
+            p.image_create("end", image=self.emotes.pop(code), align="center", padx=pad)
+            p.insert("end", "\t" + code + "\n", tags)
+            for tag in tags:
+                p.tag_add(tag, f"{i + 1}.0")
+            p.tag_bind(f"p{i}", "<Enter>", lambda _e, i=i: p.tag_add("hover", f"{i + 1}.0", f"{i + 1}.end+1c"))
+            p.tag_bind(f"p{i}", "<Leave>", lambda _e: p.tag_remove("hover", "1.0", "end"))
+            p.tag_bind(f"p{i}", "<Button-1>", lambda _e, i=i: self.choose(i))
+        # the last row ends on the widget's own newline, so no blank line trails it
+        p.delete("end-2c")
+        for tag in tags:
+            p.tag_add(tag, "end-1c")
+        for i, bg in enumerate((ROW, ALT)):
+            p.tag_configure(f"r{i}", background=bg, lmargincolor=bg, lmargin1=round(3 * z), spacing1=pad, spacing3=pad)
+        p.tag_raise("hover")
+        p.tag_raise("pick")
+        p.configure(state="disabled")
+        self.pick(self.picked)
+        line = max(img, self.font.metrics("linespace")) + 2 * pad
+        if len(self.hits) > POP_ROWS:
+            self.popbar.pack(side="right", fill="y", before=self.pop)
+        else:
+            self.popbar.pack_forget()
+        self.popbox.place(in_=self.box, x=-1, y=-4, rely=0, relwidth=1, width=2, anchor="sw",
+                          height=min(len(self.hits), POP_ROWS) * line + 2)
+
+    def pick(self, i):
+        self.picked = i
+        self.pop.tag_remove("pick", "1.0", "end")
+        self.pop.tag_add("pick", f"{i + 1}.0", f"{i + 1}.end+1c")
+        self.pop.see(f"{i + 1}.0")
+
+    def step(self, d):
+        if self.query is None:
+            return None
+        self.pick((self.picked + d) % len(self.hits))
+        return "break"
+
+    def choose(self, i=None):
+        code = self.hits[self.picked if i is None else i]
+        word, cur = self.word()
+        self.replace(cur - len(word), cur, code + " ")
+        self.close_popup()
+        self.entry.focus_set()
+        return "break"
+
+    def close_popup(self):
+        if self.query is not None:
+            self.popbox.place_forget()
+            self.query, self.hits = None, []
+            log("popup closed")
+        return "break"
 
     def show_hint(self):
         if self.typed.get():
@@ -253,11 +381,15 @@ class Chat:
             for name, colour in ((f"row{i}", bg), (f"mention{i}", mention), (f"own{i}", own)):
                 self.text.tag_configure(name, background=colour, lmargincolor=colour, rmargincolor=colour,
                                         lmargin1=pad, lmargin2=pad, rmargin=pad, spacing1=gap, spacing3=gap)
+        # row tags would paint over the selection
+        self.text.tag_raise("sel")
 
     def zoom(self, step):
         self.size = self.base if step == 0 else max(6, min(48, self.size + step))
         self.restyle()
         self.emotes.rezoom()
+        if self.query is not None:
+            self.fill()
         self.stick()
         log(f"zoom size={self.size}")
 
@@ -379,7 +511,7 @@ class Chat:
         self.text.tag_add(tag, "end-2c")
         self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
         self.text.tag_bind(tag, "<Enter>", lambda _e: self.text.configure(cursor="hand2"))
-        self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor="arrow"))
+        self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor="xterm"))
 
     def open(self, path):
         opener = os.environ.get("SWARM_OPEN", "xdg-open")
@@ -453,6 +585,8 @@ class Chat:
         self.tk.after(self.poll, self.tick)
 
     def send(self, _event):
+        if self.query is not None:
+            return self.choose()
         text = self.entry.get().strip()
         if text:
             lib.post(self.room, lib.BOSS, text)

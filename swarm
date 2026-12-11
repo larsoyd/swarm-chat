@@ -34,13 +34,31 @@ def cmd_start(a):
     print(f"end:  {SELF} end --room {room}")
 
 
-def cmd_post(a):
+def refuse_reserved(name):
     # only the window's input box speaks as the user
-    if a.sender.lower() in (lib.BOSS, "the_boss", lib.SYSTEM):
-        sys.exit(f"refused: {a.sender!r} is reserved, the user posts from the window")
+    if name.lower() in (lib.BOSS, "the_boss", lib.SYSTEM):
+        sys.exit(f"refused: {name!r} is reserved, the user posts from the window")
+
+
+def cmd_post(a):
+    refuse_reserved(a.sender)
     if not a.text.strip() and not a.image:
         sys.exit("refused: empty post, give text or --image")
     lib.post(a.room, a.sender, a.text, a.to, image=a.image)
+
+
+def cmd_claim(a):
+    refuse_reserved(a.sender)
+    lib.claim(a.room, a.sender, a.task)
+
+
+def cmd_release(a):
+    lib.claim(a.room, a.sender, a.task, release=True)
+
+
+def cmd_claims(a):
+    for task, who in lib.claims(a.room).items():
+        print(f"{task}\t{who}")
 
 
 def cmd_read(a):
@@ -127,6 +145,13 @@ def main():
     s.add_argument("--room", required=True)
     s.add_argument("--as", dest="sender", required=True)
     s.add_argument("--wait", type=float, default=0)
+    for name in ("claim", "release"):
+        s = sub.add_parser(name, help="first come owns a task, others are refused" if name == "claim" else None)
+        s.add_argument("--room", required=True)
+        s.add_argument("--as", dest="sender", required=True)
+        s.add_argument("task")
+    s = sub.add_parser("claims")
+    s.add_argument("--room", required=True)
     s = sub.add_parser("end")
     s.add_argument("--room", required=True)
     s.add_argument("--text", default="swarm ended")
