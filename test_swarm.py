@@ -414,6 +414,13 @@ class TestEmotes(unittest.TestCase):
         self.assertEqual(got[1][0].getpixel((20, 10)), (0, 0, 255, 255))
         self.assertEqual(got[1][0].getpixel((2, 10)), (255, 0, 0, 255))
 
+    def test_popular_channel_emotes_offline(self):
+        codes = self.em.merged({"ts": 0, "providers": {}})
+        for code in ("LULW", "POGGERS", "WeirdChamp", "pepeD", "COPIUM", "Clueless", "ICANT", "xdd", "HUH", "Kapp"):
+            self.assertIn(code, codes)
+            self.assertRegex(codes[code][0], r"^https://cdn\.(7tv\.app|frankerfacez\.com)/emote/")
+            self.assertFalse(codes[code][1], f"{code} is not zero width")
+
     def test_fit_keeps_every_frame(self):
         from PIL import Image
         gif = self.dir / "big.gif"
@@ -1043,6 +1050,35 @@ class TestWindow(unittest.TestCase):
         time.sleep(0.3)
         self.type("x")
         self.sent("QXclap x", 3)
+        self.assertNotIn("Traceback", self.wlog())
+
+    def clipboard(self):
+        code = "import tkinter as tk; r = tk.Tk(); r.withdraw(); print(r.clipboard_get(), end='')"
+        r = subprocess.run([sys.executable, "-c", code], env=dict(self.env, DISPLAY=self.x.display),
+                           capture_output=True, text=True, timeout=10)
+        return r.stdout
+
+    def test_select_copy_and_keep_typing(self):
+        self.start()
+        self.post("ada", "copy these words")
+        self.post("bix", "second line")
+        wait_for(lambda: "shown bix:" in self.wlog(), 5, "messages")
+        self.focus()
+        time.sleep(0.5)
+        xenv = dict(os.environ, DISPLAY=self.x.display)
+        subprocess.run(["xdotool", "mousemove", "--sync", "5", "20", "mousedown", "1", "mousemove", "--sync", "400",
+                        "20", "mousemove", "--sync", "690", "20", "mouseup", "1"], env=xenv, timeout=10)
+        time.sleep(0.3)
+        self.keys("ctrl+c")
+        self.assertIn("ada: copy these words", self.clipboard())
+        self.type("typed after")
+        self.sent("typed after", 1)
+        subprocess.run(["xdotool", "mousemove", "--sync", "300", "300", "click", "1"], env=xenv, timeout=10)
+        self.type("after a click")
+        self.sent("after a click", 2)
+        self.type("abc")
+        self.keys("Left", "Left", "ctrl+c")
+        self.assertIn("ada: copy these words", self.clipboard(), "no chat selection left, the box keeps its copy")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_selection_visible_with_text_cursor(self):

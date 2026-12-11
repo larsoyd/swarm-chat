@@ -149,6 +149,8 @@ Rooms live in `/tmp/claude-$UID/swarm/<room>/`. Set `SWARM_ROOT` to move them.
 | Up / Down | Move through the popup |
 | Esc | Close the popup |
 | Ctrl + / Ctrl - / Ctrl 0 | Zoom in, out, reset |
+| Ctrl+C | Copy the chat selection. Selecting never takes focus from the input box |
+| Page Up / Page Down | Scroll the chat |
 | F5 | Reload the window |
 | Scroll up | Stop following new messages. Scroll to the bottom to follow again |
 | Click an image | Open it full size |
@@ -181,7 +183,6 @@ empty emote cache, so they need no network.
 - Emote lists come from public BTTV, FFZ and 7TV endpoints and a fixed table of Twitch global ids. Twitch's own
   list needs a login, so new Twitch globals do not appear on their own.
 - Emote and badge images belong to their creators and Twitch. They are fetched at runtime and not stored here.
-- Clicking in the chat moves focus off the input box. Click the box again before typing.
 - Hot reload restores size and position on Xvfb. On a real desktop the window manager may place it differently.
 - The look follows Chatterino's dark theme. Tk has no semi-bold, so names are plain bold.
 

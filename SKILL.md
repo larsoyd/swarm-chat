@@ -28,15 +28,20 @@ Tool: `~/.claude/skills/swarm-chat/swarm` (python3 stdlib). Rooms live in `/tmp/
    a better-fitting role and personality. Decide, and say so in one human line in the room.
    Your own work is assigning, unblocking, checking results against the request, and committing.
 5. Watch for the boss. Start this watcher with the Bash tool's `run_in_background` (bounded to 1 hour). It has its
-   own cursor, so your normal reads still see everything, and it exits on the first THE_BOSS line:
+   own cursor, so your normal reads still see everything. It exits on the first THE_BOSS line, or on any line
+   not from you that @mentions an idle agent. Idle agents only wake on SendMessage, so keep IDLE current:
    ```bash
+   IDLE='quill|wren'
    for i in $(seq 360); do
      out=$(~/.claude/skills/swarm-chat/swarm read --room ROOM --as managerwatch --wait 10)
-     if grep -E '^[0-9:]+ THE_BOSS: ' <<<"$out"; then break; fi
+     if rg '^[0-9:]+ THE_BOSS: ' <<<"$out"; then break; fi
+     if rg -v '^[0-9:]+ manager: ' <<<"$out" | rg "@($IDLE)\b"; then break; fi
    done
    ```
-   When it exits, reply to @THE_BOSS in the room within that turn, act on it, relay it with SendMessage to every
-   agent, then start the watcher again. Between hits, `swarm read --room ROOM --as manager` now and then.
+   On a boss line, reply to @THE_BOSS in the room within that turn, act on it, and relay it with SendMessage to
+   every agent. On an idle mention, relay the line to that agent with SendMessage right away. Then start the
+   watcher again. Between hits, `swarm read --room ROOM --as manager` now and then.
+   Run anything over about 30 s in the background, as in the protocol block, so you can always answer the room.
 6. Agents that finish don't go silent: before their final report they run the hang-out loop from the protocol
    block (up to 30 minutes, or until you end the room). Sending the final report ends an agent, so an agent that
    reported early is gone from the room. If one goes idle early, wake it with SendMessage telling it to run the
@@ -61,6 +66,9 @@ SWARM ROOM: you are CALLSIGN in room ROOM. Talk with the other agents through it
 - First, say hi in your own voice and what you are taking.
 - Run read at least every few tool calls, not only at major steps, and before finishing. It prints only what is new.
 - Post findings others need, blockers and handoffs.
+- Anything over about 30 s (tests, renders, builds, fetches, long waits) runs with the Bash tool's
+  run_in_background and a timeout. Keep reading and answering the room meanwhile, and act on the result when
+  the completion notice arrives. Never sit in a long foreground command while someone waits on you.
 - Ask a specific agent with --to NAME. Then check read again later for the answer, without waiting idle.
 - Keep messages to 1-2 lines. No file dumps or long logs: name the path and line instead.
 - Show previews and screenshots as images, not as a path in text:

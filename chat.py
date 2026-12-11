@@ -203,6 +203,11 @@ class Chat:
         self.follow = True
         for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>", "<KeyRelease>"):
             self.text.bind(seq, lambda _e: self.tk.after_idle(self.update_follow), add="+")
+        # selecting in the chat leaves the keyboard in the input box
+        self.text.bind("<ButtonRelease-1>", lambda _e: self.entry.focus_set(), add="+")
+        self.entry.bind("<<Copy>>", self.copy)
+        for seq, pages in (("<Prior>", -1), ("<Next>", 1)):
+            self.entry.bind(seq, lambda _e, n=pages: self.scrolled("scroll", n, "pages"))
         self.text.tag_configure("time", foreground=DIM)
         self.text.tag_configure("note", foreground=DIM)
         self.restyle()
@@ -364,6 +369,13 @@ class Chat:
             self.popbox.place_forget()
             self.query, self.hits = None, []
             log("popup closed")
+        return "break"
+
+    def copy(self, _event):
+        if not self.text.tag_ranges("sel"):
+            return None
+        self.tk.clipboard_clear()
+        self.tk.clipboard_append(self.text.get("sel.first", "sel.last"))
         return "break"
 
     def show_hint(self):
