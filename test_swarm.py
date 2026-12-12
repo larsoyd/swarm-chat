@@ -1059,6 +1059,10 @@ class TestSpin(unittest.TestCase):
         self.assertEqual(chat.spin("max_subagents"), {"from_": 1, "to": 8, "increment": 1})
 
 
+# keep short hashes reproducible so they contain both letters and digits
+COMMIT_ENV = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+
+
 def code_repo(d):
     (d / "src").mkdir()
     (d / "src" / "lex.py").write_text("".join(f"x{i} = {i}\n" for i in range(1, 30)) +
@@ -1066,7 +1070,7 @@ def code_repo(d):
     git = ["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run([*git[:3], "init", "-q"], check=True, timeout=10)
     subprocess.run([*git, "add", "."], check=True, timeout=10)
-    subprocess.run([*git, "commit", "-q", "-m", "Add the lexer"], check=True, timeout=10)
+    subprocess.run([*git, "commit", "-q", "-m", "Add the lexer"], check=True, timeout=10, env=os.environ | COMMIT_ENV)
     return subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
 
 
@@ -2851,7 +2855,8 @@ class TestWindow(unittest.TestCase):
         subprocess.run([*git, "remote", "add", "origin", "git@github.com:own/proj.git"], check=True, timeout=10)
         subprocess.run([*git, "update-ref", "refs/remotes/origin/main", pushed], check=True, timeout=10)
         (repo / "src" / "lex.py").write_text("".join(f"z{i} = {i}\n" for i in range(600)))
-        subprocess.run([*git, "commit", "-q", "-am", "Grow the lexer"], check=True, timeout=10)
+        subprocess.run([*git, "commit", "-q", "-am", "Grow the lexer"], check=True, timeout=10,
+                       env=os.environ | COMMIT_ENV)
         local = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
         subprocess.run([*git, "update-ref", "refs/remotes/fork/main", local], check=True, timeout=10)
         captured = self.fake_opener()
