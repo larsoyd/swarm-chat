@@ -478,7 +478,7 @@ class TestProtocol(RoomCase):
         self.assertIn("personality temperature is 0.5", r.stdout)
         for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop",
                      "setsid timeout", '-- "brief"', "--resume UUID", "codex exec resume", "report file",
-                     "otter-cut", "`swarm read --wait 30`", "one read per tool call", "before anything else",
+                     "`swarm read --wait 30`", "one read per tool call", "before anything else",
                      "put @manager on anything it must act on"):
             self.assertIn(want, r.stdout)
         self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
@@ -500,12 +500,13 @@ class TestProtocol(RoomCase):
         self.assertIn("personality temperature is 0.9", r.stdout)
 
     def test_all_hands_on_work_is_delegated(self):
-        out = self.protocol().stdout
+        flat = " ".join(self.protocol().stdout.split())
         for want in ("You only read, post, brief, review and merge", "even a one-line diff",
                      "Can't launch? Tell @manager and wait for its decision",
-                     "In the room it only posts its", "result line as otter-suffix (e.g. otter-cut), no greeting or chat"):
-            self.assertIn(want, out)
-        self.assertNotIn("heads-down", out)
+                     "and ends. It never posts in the room", "you read the report and post for it"):
+            self.assertIn(want, flat)
+        for gone in ("heads-down", "-suffix", "result line as"):
+            self.assertNotIn(gone, flat)
         self.assertNotIn("First choice", self.protocol(nested_subagents=False).stdout)
 
     def test_toggled_sections_drop_out(self):

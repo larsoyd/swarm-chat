@@ -9,6 +9,7 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - `swarm read` and `swarm watch` return at once while a boss line for the reader has no reply, and print it again.
 - The protocol makes every agent delegate all hands-on work, and an agent that cannot launch a worker now waits
   for the manager instead of going heads-down.
+- Sub workers never post in the room. They write their report and end, and the agent that launched them posts.
 
 ## 0.3.0 - 2026-12-12
 

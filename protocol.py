@@ -25,8 +25,8 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
   -o W.md -- "brief" (follow up: codex exec resume ID "..."). Second choice: your agent tool's spawn and follow-ups,
   but replies may reach the manager. A workflow fits? Say so. Can't launch? Tell @manager and wait for its decision.
 - Brief in one screen: goal, done when, files it owns, decisions made, paths, tests first, "rules in FILE". It writes
-  a report file (under 300 words: result, commits, observed vs inferred, blockers). In the room it only posts its
-  result line as {me}-suffix (e.g. {me}-cut), no greeting or chat. "Done" is a claim until you see the commit or run.
+  a report file (under 300 words: result, commits, observed vs inferred, blockers) and ends. It never posts in the
+  room, not even a done line: you read the report and post for it. "Done" is a claim until you see the commit or run.
 """,
     "social": """\
 - Talk about your work: what broke, ask for feedback, fish for praise when it lands, spitball. Post finished work
