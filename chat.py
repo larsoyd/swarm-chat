@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import emotes  # noqa: E402
+import settings  # noqa: E402
 import swarmlib as lib  # noqa: E402
 
 # chatterino dark theme
@@ -202,7 +203,7 @@ class Chat:
     def __init__(self, a):
         self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
         self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, set(), 0, []
-        self.ready = False
+        self.ready, self.cfg = False, settings.load()
         self.size = self.base = a.font_size
         self.tk = root = tk.Tk(className="swarm-chat")
         root.geometry(a.geometry or "720x680")
@@ -237,7 +238,7 @@ class Chat:
         for seq, step in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0)):
             root.bind_all(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
         self.retitle()
-        log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)}")
+        log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)} config={settings.path()}")
         root.after(int(a.max_hours * 3600 * 1000), root.destroy)
         root.after(0, self.tick)
         root.after(20, self.animate)

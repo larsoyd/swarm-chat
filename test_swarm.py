@@ -618,7 +618,8 @@ def gui_env(root, display):
             path = emotes.image_path(cache, emotes.badge_source(badge, px))
             path.parent.mkdir(parents=True, exist_ok=True)
             Image.new("RGBA", (36, 36), (120, 120, 120, 255)).save(path, "PNG")
-    env = dict(os.environ, SWARM_ROOT=root, DISPLAY=display, KDE_DEBUG="1", SWARM_EMOTE_CACHE=str(cache))
+    env = dict(os.environ, SWARM_ROOT=root, DISPLAY=display, KDE_DEBUG="1", SWARM_EMOTE_CACHE=str(cache),
+               SWARM_CONFIG=str(Path(root, "settings.json")))
     env.pop("WAYLAND_DISPLAY", None)
     return env
 
