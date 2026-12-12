@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import ast
+import contextlib
+import io
 import json
 import os
 import re
@@ -10,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -547,7 +550,14 @@ class TestRealOpen(unittest.TestCase):
         Image.new("RGB", (64, 48), (200, 40, 40)).save(self.png, "PNG")
         self.chat = types.SimpleNamespace()
         self.chat.open = lambda path: chat.Chat.open(self.chat, path)
-        self.reveal = lambda path: chat.Chat.reveal(self.chat, path)
+        self.reveal = self.clicked
+
+    def clicked(self, path):
+        # the window reveals from a daemon thread, so the test does too
+        import chat
+        thread = threading.Thread(target=chat.Chat.reveal, args=(self.chat, path), daemon=True)
+        thread.start()
+        return thread
 
     def poll(self, probe, what, secs=20):
         deadline = time.monotonic() + secs
@@ -556,7 +566,9 @@ class TestRealOpen(unittest.TestCase):
             if ok or time.monotonic() > deadline:
                 break
             time.sleep(0.5)
-        print(f"[realopen] {self._testMethodName} {what} ok={ok} seen={seen!r}", file=sys.stderr, flush=True)
+        hwnds = [w["hwnd"] for w in seen if isinstance(w, dict) and "hwnd" in w] if isinstance(seen, list) else []
+        print(f"[realopen] {self._testMethodName} dir={self.dir} hwnd={hwnds} {what} ok={ok} seen={seen!r}",
+              file=sys.stderr, flush=True)
         self.assertTrue(ok, f"{what} not seen within {secs}s, last={seen!r}")
         return seen
 
@@ -644,29 +656,20 @@ class TestRealOpen(unittest.TestCase):
         self.poll(probe, "explorer window with the file selected")
 
     @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
-    def test_windows_diag_reveal_into_open_window(self):
-        probe = self.explorer(self.dir, selected=self.png)
-        self.chat.open(str(self.dir))
-        self.poll(self.explorer(self.dir), "explorer window on the folder")
-        time.sleep(2)
-        self.reveal(self.png)
-        self.poll(probe, "selection in the already open window")
-
-    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
-    def test_windows_diag_reveal_twice(self):
-        probe = self.explorer(self.dir, selected=self.png)
-        self.reveal(self.png)
-        self.poll(self.explorer(self.dir), "explorer window on the folder")
-        time.sleep(2)
-        self.reveal(self.png)
-        self.poll(probe, "selection after the second reveal")
-
-    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
-    def test_windows_diag_reveal_older_file(self):
-        probe = self.explorer(self.dir, selected=self.png)
-        time.sleep(5)
-        self.reveal(self.png)
-        self.poll(probe, "selection of a file made 5s before")
+    def test_windows_reveal_hidden_file_falls_back_to_its_folder(self):
+        # explorer never lists a hidden file, so the selection cannot happen and the folder opens instead
+        import ctypes
+        self.assertTrue(ctypes.windll.kernel32.SetFileAttributesW(str(self.png), 2), "hide the file")
+        probe = self.explorer(self.dir)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            thread = self.reveal(self.png)
+            thread.join(30)
+        self.assertFalse(thread.is_alive(), "reveal still running after 30s")
+        print(err.getvalue(), file=sys.stderr, end="", flush=True)
+        self.assertRegex(err.getvalue(), r"\[chat\] open kind=file .* with=shell32 code=(?!0\b)")
+        self.assertIn(f"[chat] open path={self.dir} with=startfile", err.getvalue())
+        self.poll(probe, "explorer window on the folder after the fallback")
 
     @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
     def test_windows_reveal_missing_file_opens_its_folder(self):
