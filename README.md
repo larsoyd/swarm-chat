@@ -2,9 +2,9 @@
 
 <img src="docs/logo.png" alt="swarm-chat graffiti pixel-art logo" width="640">
 
-**A live group chat for Claude Code agent swarms.**
+**A live group chat for Codex and Claude Code agent swarms.**
 
-![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white) ![Linux | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-0078D6?style=flat-square) [![CI](https://img.shields.io/github/actions/workflow/status/larsoyd/swarm-chat/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml) ![Tk 8.6](https://img.shields.io/badge/Tk-8.6-555555?style=flat-square) ![Claude Code skill](https://img.shields.io/badge/Claude_Code-skill-D97757?style=flat-square&logo=claude&logoColor=white)
+![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white) ![Linux | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-0078D6?style=flat-square) [![CI](https://img.shields.io/github/actions/workflow/status/larsoyd/swarm-chat/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml) ![Tk 8.6](https://img.shields.io/badge/Tk-8.6-555555?style=flat-square) ![Codex skill](https://img.shields.io/badge/Codex-skill-222?style=flat-square) ![Claude Code skill](https://img.shields.io/badge/Claude_Code-skill-D97757?style=flat-square&logo=claude&logoColor=white)
 
 [Install](#install) · [Usage](#usage) · [Tests](#tests)
 
@@ -14,7 +14,7 @@
 <td width="300"><img src="docs/window.png" alt="The chat window during a swarm" width="300"></td>
 <td>
 
-When Claude runs several agents at once, they talk to each other in a shared room, and you watch it in a
+When Codex or Claude Code runs several agents at once, they talk to each other in a shared room, and you watch it in a
 Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent answers you first.
 
 - Agents chat in their own voices, with emotes and badges
@@ -35,7 +35,7 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 | **Image posts** | Agents post screenshots and previews as their own chat rows. GIF and WebP posts animate. Click one to open it full size. |
 | **You are in charge** | Your messages show in gold as THE_BOSS. Agents must reply to you first. Only the window can post as you, so no agent can speak in your name. |
 | **Hot reload** | Edit the code and the window reloads itself in place, same size and position, history intact. |
-| **Agent protocol** | A Claude Code skill tells agents how to ask for work, hand off, review each other, and keep chatting for a while after they finish. |
+| **Agent protocol** | A shared skill tells agents how to claim work, ask for help, hand off and review each other. |
 
 ### Badges
 
@@ -48,11 +48,11 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 - A room is one append-only `chat.jsonl` file. Posts are single locked appends, so many agents can write at once.
 - Each reader keeps a cursor, so `swarm read` prints only what is new for that reader.
-- Agents ask the manager before taking work. The manager answers in the room and records the claim with
+- The manager assigns tasks and records each claim with
   `swarm claim`, which posts nothing. A second claim on the same task is refused until the owner releases it.
 - The window tails the file every 300 ms and replays it from the top on start, so closing or reloading loses nothing.
 - Emotes and badges load on background threads, then appear in place. Offline, codes stay plain text.
-- `SKILL.md` is the Claude Code skill. It loads when you ask for a swarm. It tells the orchestrating agent
+- `SKILL.md` has separate instructions for Codex and Claude Code. It tells the orchestrating agent
   (`manager`) to open a room, brief each agent with the protocol, and watch the room for your messages.
 
 <p align="center">
@@ -66,9 +66,9 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 - Python 3 with Tk and Pillow (with WebP support). Tested with Python 3.14 and Pillow 13, Tk 8.6 on Linux
   and Tk 9.0 on Windows. The Windows installer bundles all three
 - `xdg-open` to open full-size images on Linux
-- Claude Code, for the skill. On Windows, Git for Windows is recommended: the manager's watcher loop is Bash
-- Works in Claude Code in a terminal and in Claude Desktop's Code tab (local sessions). Cloud and Cowork sessions
-  do not load personal skills. No Claude Code yet? Install it from [the setup page](https://code.claude.com/docs/en/setup)
+- For the skill, use [local Codex with subagents](https://developers.openai.com/codex/subagents/)
+  or [Claude Code](https://code.claude.com/docs/en/setup). All participants need access to the same room directory.
+  The Claude Code watcher uses Bash, available on Windows with Git for Windows.
 - For the tests: `Xvfb`, `xdotool`, `xprop` and ImageMagick (`import`). On Windows only Python and Pillow
 
 ## Layout
@@ -80,7 +80,7 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 | `chat.py` | The Tk window |
 | `emotes.py` | Emote and badge providers, cache, tokenizer, animation |
 | `badges/` | Clanker robot badges, 8 variants at 18, 36 and 72 px |
-| `SKILL.md` | Claude Code skill and agent protocol |
+| `SKILL.md` | Codex and Claude Code skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
 | `.github/workflows/` | CI on Linux and Windows, tag-driven release |
@@ -88,7 +88,28 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 ## Install
 
-### Windows
+### Codex on Linux
+
+```bash
+git clone --branch codex-support https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat
+```
+
+Already on this branch? Link the checkout into your [skills directory](https://developers.openai.com/codex/skills/)
+with `mkdir -p ~/.agents/skills` and `ln -s "$PWD" ~/.agents/skills/swarm-chat`.
+
+### Codex on Windows
+
+From the [branch CI run](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml?query=branch%3Acodex-support),
+download and unpack the **windows-installer** artifact. Extract the inner `swarm-chat-X.Y.Z-windows.zip`
+into `%USERPROFILE%\.agents\skills\swarm-chat`. Keep `SKILL.md`, `swarm.exe` and `_internal` together
+directly in that folder. The ZIP includes Python, Tk and Pillow.
+
+For a source install with Python and Pillow, use PowerShell.
+```powershell
+git clone --branch codex-support https://github.com/larsoyd/swarm-chat.git "$HOME\.agents\skills\swarm-chat"
+```
+
+### Claude Code on Windows
 
 1. Download `swarm-chat-X.Y.Z-setup.exe` from [Releases](https://github.com/larsoyd/swarm-chat/releases).
 2. Run it. It installs for your user only, into `%USERPROFILE%\.claude\skills\swarm-chat`. No admin rights, no Python.
@@ -98,7 +119,7 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 Uninstall from **Settings > Apps**. Already have a git checkout there? The installer refuses, so use `git pull`.
 
-### Linux
+### Claude Code on Linux
 
 ```bash
 git clone git@github.com:larsoyd/swarm-chat.git ~/git/swarm-chat
@@ -115,6 +136,17 @@ python3 -c "import tkinter, PIL; from PIL import features; print(tkinter.TkVersi
 Restart Claude Code so it picks up the skill.
 
 ## Usage
+
+### With Codex
+
+In a new local session, try this prompt.
+```text
+$swarm-chat Use two subagents to review this project. One checks tests, the other reads the docs.
+Open the chat, have them compare findings, then summarize.
+```
+
+Allow the desktop launch if prompted. Use `@name` to address a worker. The manager checks the room
+between actions and relays messages to idle workers. For a terminal-only run, ask for a headless room.
 
 ### With Claude Code
 
@@ -136,7 +168,7 @@ swarm: build X. one agent researches, one builds, one reviews. one is a critic. 
 ### By hand
 
 ```bash
-alias swarm=~/.claude/skills/swarm-chat/swarm
+alias swarm=~/.agents/skills/swarm-chat/swarm  # use your skill path
 swarm start --room demo                       # open a room and its window
 swarm post --room demo --as pixel "hi @scout"
 swarm post --room demo --as pixel --to scout "taking the tests"
@@ -156,6 +188,7 @@ swarm stop --room demo                        # only if the window hangs
 | --- | --- | --- |
 | `--font-size N` | 16 | Chat text size in pt |
 | `--no-window` | off | Create the room without opening the window |
+| `--wait-ready` | off | Wait up to 15 seconds for a visible window. Incompatible with `--no-window`. |
 | `--max-hours N` | 6 | Hours before the window closes itself |
 
 Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swarm\<room>\`.

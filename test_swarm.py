@@ -2,6 +2,7 @@
 import json
 import os
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -65,6 +66,29 @@ class RoomCase(unittest.TestCase):
 
 
 class TestCli(RoomCase):
+    def test_codex_worker_commands_from_another_directory(self):
+        skill = (HERE / "SKILL.md").read_text(encoding="utf-8")
+        block = skill.split("### Codex worker block", 1)[1].split("```text", 1)[1].split("```", 1)[0]
+        self.assertEqual(run("claim", "--room", self.room, "--as", "otter", "tests", env=self.env).returncode, 0)
+        self.post("manager", "check the tests", to="otter")
+        output = {}
+        for line in block.splitlines():
+            if line.strip().startswith("TOOL "):
+                args = shlex.split(line.replace("ROOM", self.room).replace("CALLSIGN", "otter"))[1:]
+                r = run(*args, cwd=self.root, env=self.env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                output[args[0]] = r.stdout
+        self.assertIn("tests\totter", output["claims"])
+        self.assertIn("manager: @otter check the tests", output["read"])
+        self.assertEqual(self.read("otter"), [])
+        self.assertIn("otter: @manager ", self.read("manager")[0])
+
+    def test_window_check_requires_a_window(self):
+        r = run("start", "--no-window", "--wait-ready", "--room", "bad", env=self.env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--no-window", r.stderr)
+        self.assertFalse(Path(self.root, "bad").exists())
+
     def test_start_prints_commands(self):
         r = run("start", "--room", "fresh", "--no-window", env=self.env)
         self.assertIn("fresh", r.stdout)
@@ -991,14 +1015,38 @@ class TestWindowLife(unittest.TestCase):
             display = x.display
         self.env = gui_env(self.root, display)
 
-    def start(self, cmd=CMD):
-        r = subprocess.run([*cmd, "start", "--room", "life"], capture_output=True, text=True, env=self.env, timeout=30)
+    def start(self, cmd=CMD, wait_ready=False):
+        args = [*cmd, "start", "--room", "life"]
+        if wait_ready:
+            args.append("--wait-ready")
+        r = subprocess.run(args, capture_output=True, text=True, env=self.env, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         meta = json.loads(Path(self.root, "life", "window.json").read_text())
         self.addCleanup(lambda: window_alive(meta) and run("stop", "--room", "life", env=self.env))
         self.log = Path(self.root, "life", "window.log")
-        wait_for(lambda: "[chat] ready" in self.log.read_text(errors="replace"), 30, f"ready line in {self.log}")
+        if wait_ready:
+            self.assertIn("[chat] ready", self.log.read_text(errors="replace"))
+            self.assertIn("[swarm] window ready", r.stdout)
+        else:
+            wait_for(lambda: "[chat] ready" in self.log.read_text(errors="replace"), 30, f"ready line in {self.log}")
         return meta
+
+    def test_wait_ready(self):
+        meta = self.start(wait_ready=True)
+        self.assertEqual(run("end", "--room", "life", env=self.env).returncode, 0)
+        self.wait_exit(meta, 15, "end")
+
+    @unittest.skipIf(swarmlib.WINDOWS, "requires an X display")
+    def test_wait_ready_rejects_old_log_when_launch_fails(self):
+        room = Path(self.root, "old")
+        room.mkdir()
+        log = room / "window.log"
+        log.write_text("[chat] ready messages=0\n")
+        r = run("start", "--room", "old", "--wait-ready", env=dict(self.env, DISPLAY=""))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("window exited", r.stderr)
+        self.assertIn(str(log), r.stderr)
+        self.assertNotIn("window ready", r.stdout)
 
     def test_ready_after_history_and_map(self):
         Path(self.root, "life").mkdir()

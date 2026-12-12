@@ -19,6 +19,20 @@ SELF = Path(sys.executable if FROZEN else __file__).resolve().as_posix()
 WINDOW = [sys.executable, "window"] if FROZEN else [sys.executable, str(HERE / "chat.py")]
 
 
+def wait_ready(proc, path, offset):
+    deadline = time.monotonic() + 15
+    with path.open("rb") as log:
+        log.seek(offset)
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                sys.exit(f"[swarm] window exited rc={proc.returncode} log={path}")
+            if any(line.startswith(b"[chat] ready messages=") for line in log):
+                print("[swarm] window ready")
+                return
+            time.sleep(0.1)
+    sys.exit(f"[swarm] window not ready after 15s pid={proc.pid} log={path}")
+
+
 def cmd_start(a):
     room = a.room or time.strftime("%m%d-%H%M%S")
     d = lib.root() / room
@@ -27,13 +41,17 @@ def cmd_start(a):
     hover.record(d, os.getcwd())
     if not a.no_window:
         secs = int(a.max_hours * 3600) + 120
-        log = open(d / "window.log", "ab")
-        p = lib.spawn([*WINDOW, "--dir", str(d), "--room", room, "--max-hours", str(a.max_hours),
-                       "--font-size", str(a.font_size)], secs, stdout=log, stderr=log)
+        path = d / "window.log"
+        with path.open("ab") as log:
+            offset = log.tell()
+            p = lib.spawn([*WINDOW, "--dir", str(d), "--room", room, "--max-hours", str(a.max_hours),
+                           "--font-size", str(a.font_size)], secs, stdout=log, stderr=log)
         meta = {"pid": p.pid, "pgid": p.pid, "started": lib.started(p.pid)} if lib.WINDOWS else \
             {"pid": p.pid, "pgid": os.getpgid(p.pid)}
         (d / "window.json").write_text(json.dumps(meta))
         print(f"[swarm] window pid={meta['pid']} pgid={meta['pgid']}")
+        if a.wait_ready:
+            wait_ready(p, path, offset)
     print(f"room: {room}")
     print(f"post: {SELF} post --room {room} --as NAME [--to NAME] \"text\"")
     print(f"read: {SELF} read --room {room} --as NAME [--wait SECS]")
@@ -174,7 +192,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start")
     s.add_argument("--room")
-    s.add_argument("--no-window", action="store_true")
+    window = s.add_mutually_exclusive_group()
+    window.add_argument("--no-window", action="store_true")
+    window.add_argument("--wait-ready", action="store_true", help="wait up to 15s for the window to appear")
     s.add_argument("--max-hours", type=float, default=6)
     s.add_argument("--font-size", type=int, default=16)
     s = sub.add_parser("post")
