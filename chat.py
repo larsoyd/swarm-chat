@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import argparse
+import bisect
+import json
 import os
 import queue
 import re
@@ -14,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import emotes  # noqa: E402
+import hover  # noqa: E402
 import settings  # noqa: E402
 import swarmlib as lib  # noqa: E402
 
@@ -28,6 +31,10 @@ PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#f
            "#dea821", "#df7020", "#5f9ea0", "#6fb8ff", "#ff69b4", "#c493f0", "#00ff7f"]
 FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
 FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Liberation Sans", 11
+MONO = "Consolas" if lib.WINDOWS else "Liberation Mono"
+CODE_BG, CODE_FG, LINK, HOT = "#303030", "#e6e6e6", "#7f8ca3", "#2c3442"
+HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
+SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})")
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
 
@@ -73,6 +80,9 @@ class Emotes:
             try:
                 if key[0].startswith("thumb:"):
                     self.done.put(("img", key, emotes.fit(urls[0], 420, 300), gen, time.monotonic() - t))
+                    continue
+                if key[0].startswith("full:"):
+                    self.done.put(("img", key, emotes.fit(urls[0], *height, count=1), gen, time.monotonic() - t))
                     continue
                 layers = []
                 for url in urls:
@@ -130,6 +140,13 @@ class Emotes:
             self.jobs.put((key, [path], None, self.gen))
         return None if key in self.failed else self.photos[key]
 
+    def full(self, path, w, h):
+        key = (f"full:{w}x{h}:{path}",)
+        if key not in self.paths:
+            self.paths[key] = path
+            self.jobs.put((key, [path], (w, h), self.gen))
+        return self.photos.get(key)
+
     def rezoom(self):
         self.gen += 1
         for key, urls in self.urls.items():
@@ -151,9 +168,13 @@ class Emotes:
                     self.view.rebuild()
                 continue
             _, key, fr, gen, secs = item
-            if gen != self.gen:
-                continue
             kind, _, name = key[0].partition(":")
+            if gen != self.gen and kind != "full":
+                continue
+            if kind == "full" and fr:
+                self.photos[key] = ImageTk.PhotoImage(fr[0][0])
+                self.view.hover.landed()
+                continue
             if fr is None:
                 self.failed.add(key)
                 if key in self.tags:
@@ -164,6 +185,8 @@ class Emotes:
                 elif kind == "thumb":
                     self.view.drop_images(self.photos[key], f"[image missing: {self.paths[key]}]")
                     log(f"image missing path={self.paths[key]}")
+                elif kind == "full":
+                    log(f"hover image failed path={self.paths[key]}")
                 continue
             if kind == "thumb":
                 log(f"image shown path={self.paths[key]} size={fr[0][0].width}x{fr[0][0].height} frames={len(fr)}")
@@ -199,11 +222,130 @@ class Emotes:
                 self.paint(dropped, 0)
 
 
+class Lookups:
+    # file and git lookups for code hovers run on a thread, results are cached per token
+    def __init__(self, view, project):
+        self.view, self.project = view, project
+        self.found, self.jobs, self.done = {}, queue.Queue(), queue.Queue()
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def work(self):
+        while True:
+            token, refs = self.jobs.get()
+            t = time.monotonic()
+            try:
+                got = hover.lookup(self.project, refs)
+            except (OSError, ValueError) as e:
+                log(f"lookup failed ref={token} err={type(e).__name__}: {e}")
+                got = None
+            self.done.put((token, got, time.monotonic() - t))
+
+    def request(self, token, refs):
+        if token not in self.found:
+            self.found[token] = None
+            self.jobs.put((token, refs))
+        return self.found[token]
+
+    def drain(self):
+        while True:
+            try:
+                token, got, secs = self.done.get_nowait()
+            except queue.Empty:
+                return
+            self.found[token] = got
+            log(f"lookup ref={token} kind={got[0] if got else 'none'} ms={secs * 1000:.0f}")
+            if got:
+                self.view.linked(token)
+                self.view.hover.landed()
+
+
+class Hover:
+    # one borderless frame by the mouse, shared by image, mention and code hovers
+    def __init__(self, chat):
+        self.chat, self.key, self.job, self.shown, self.at = chat, None, None, False, (0, 0)
+        self.top = top = tk.Toplevel(chat.tk, bg=BORDER, padx=1, pady=1)
+        top.overrideredirect(True)
+        top.withdraw()
+        self.pic = tk.Label(top, bg=ROW, bd=0)
+        self.text = tk.Text(top, bg=ROW, fg=FG, relief="flat", highlightthickness=0, padx=8, pady=6, cursor="arrow",
+                            takefocus=0)
+        self.text.tag_configure("dim", foreground=DIM)
+        self.text.tag_configure("hot", background=HOT)
+
+    def over(self, key, x, y):
+        self.at = x, y
+        if key == self.key:
+            if self.shown:
+                self.move()
+            return
+        self.hide("moved")
+        self.key, self.job = key, self.chat.tk.after(HOVER_MS, self.show)
+
+    def landed(self):
+        # a decode or lookup finished, show it if the mouse still waits on it
+        if self.key and not self.job and not self.shown:
+            self.show()
+
+    def show(self):
+        self.job = None
+        got = self.chat.content(self.key)
+        if not got:
+            return
+        kind, what, info = got
+        self.pic.pack_forget()
+        self.text.pack_forget()
+        if kind == "image":
+            self.pic.configure(image=what)
+            self.pic.pack()
+        else:
+            self.fill(*what)
+        # mapped off screen first so wrapped lines can be counted before it is placed
+        self.top.geometry("+-10000+-10000")
+        self.top.deiconify()
+        self.top.update_idletasks()
+        if kind == "mention":
+            self.text.configure(height=self.text.count("1.0", "end", "update", "displaylines"))
+        self.top.lift()
+        self.move()
+        self.shown = True
+        log(f"hover kind={kind} {info}")
+
+    def fill(self, rows, font, wrap):
+        t = self.text
+        t.configure(state="normal", font=font, wrap="word" if wrap == MENTION_WRAP else "none")
+        t.delete("1.0", "end")
+        for row in rows:
+            for piece, tag in row:
+                t.insert("end", piece, tag)
+            t.insert("end", "\n")
+        t.delete("end-2c")
+        widest = max(sum(len(p) for p, _ in row) for row in rows)
+        t.configure(width=min(widest, wrap), height=len(rows), state="disabled")
+        t.pack()
+
+    def move(self):
+        self.top.update_idletasks()
+        w, h = self.top.winfo_reqwidth(), self.top.winfo_reqheight()
+        x, y = hover.place(*self.at, w, h, self.top.winfo_screenwidth(), self.top.winfo_screenheight())
+        self.top.geometry(f"+{x}+{y}")
+        # without this the move waits behind the off screen map and the frame stays out of sight
+        self.top.update_idletasks()
+
+    def hide(self, why):
+        if self.job:
+            self.chat.tk.after_cancel(self.job)
+        if self.shown:
+            self.top.withdraw()
+            log(f"hover hidden why={why}")
+        self.key, self.job, self.shown = None, None, False
+
+
 class Chat:
     def __init__(self, a):
         self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
         self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, set(), 0, []
         self.ready, self.cfg = False, settings.load()
+        self.starts, self.pictures, self.claimed = [], {}, None
         self.size = self.base = a.font_size
         self.tk = root = tk.Tk(className="swarm-chat")
         root.geometry(a.geometry or "720x680")
@@ -214,6 +356,7 @@ class Chat:
         self.font = tkfont.Font(family=FAMILY, size=self.size)
         self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")
         self.small = tkfont.Font(family=FAMILY, size=9)
+        self.mono = tkfont.Font(family=MONO, size=self.size)
         self.build_input(root)
         scroll = self.scrollbar(root)
         scroll.pack(side="right", fill="y")
@@ -232,13 +375,24 @@ class Chat:
             self.entry.bind(seq, lambda _e, n=pages: self.scrolled("scroll", n, "pages"))
         self.text.tag_configure("time", foreground=DIM)
         self.text.tag_configure("note", foreground=DIM)
+        self.text.tag_configure("code", background=CODE_BG, foreground=CODE_FG, font=self.mono)
+        self.text.tag_configure("linked", underline=True, underlinefg=LINK)
+        self.text.bind("<Motion>", self.hovered)
+        self.text.bind("<Leave>", lambda _e: self.hover.hide("leave"))
+        for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+            self.text.bind(seq, lambda _e: self.hover.hide("scroll"), add="+")
+        root.bind("<FocusOut>", lambda _e: self.tk.after_idle(self.unfocused))
         self.restyle()
         self.build_popup(root)
         self.emotes = Emotes(self)
+        self.hover = Hover(self)
+        self.project = hover.project(self.dir)
+        self.lookups = Lookups(self, self.project) if self.project else None
         for seq, step in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0)):
             root.bind_all(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
         self.retitle()
         log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)} config={settings.path()}")
+        log(f"project dir={self.project}")
         root.after(int(a.max_hours * 3600 * 1000), root.destroy)
         root.after(0, self.tick)
         root.after(20, self.animate)
@@ -410,12 +564,14 @@ class Chat:
         z = self.size / BASE_PT
         self.font.configure(size=self.size)
         self.bold.configure(size=self.size)
+        self.mono.configure(size=self.size)
         pad, gap = round(8 * z), round(4 * z)
         for i, (bg, mention, own) in enumerate(zip((ROW, ALT), MENTION, OWN)):
             for name, colour in ((f"row{i}", bg), (f"mention{i}", mention), (f"own{i}", own)):
                 self.text.tag_configure(name, background=colour, lmargincolor=colour, rmargincolor=colour,
                                         lmargin1=pad, lmargin2=pad, rmargin=pad, spacing1=gap, spacing3=gap)
-        # row tags would paint over the selection
+        # row tags would paint over code spans and the selection
+        self.text.tag_raise("code")
         self.text.tag_raise("sel")
 
     def zoom(self, step):
@@ -476,17 +632,27 @@ class Chat:
                     i = (i + k) % len(PALETTE)
                     break
             colour = PALETTE[i]
+        if name not in self.colours:
+            log(f"colour name={name} colour={colour} mentions={len(self.text.tag_ranges('n:' + name)) // 2}")
         self.colours[name] = colour
         self.text.tag_configure("n:" + name, foreground=colour, font=self.bold)
         return colour
 
     def say(self, text, tags):
-        # @names of known senders get their colour, like chatterino mentions
-        for part in re.split(r"(@\w+)", text):
-            who = lib.ident(part[1:])
-            tag = "n:" + who if part.startswith("@") and who in self.colours else None
-            if part:
-                self.text.insert("end", part, tags + ((tag,) if tag else ()))
+        # @names take the sender's colour once that name is known, like chatterino mentions
+        refs, last = self.lookups and self.cfg["code_hover"], 0
+        for m in SPLIT.finditer(text):
+            if m[1]:
+                extra = ("at", "n:" + lib.ident(m[1][1:]))
+            elif refs:
+                token = m[2]
+                extra = ("ref",) + (("linked",) if self.lookups.request(token, [hover.bare_refs(token)[0][2]]) else ())
+            else:
+                continue
+            self.text.insert("end", text[last:m.start()], tags)
+            self.text.insert("end", m[0], tags + extra)
+            last = m.end()
+        self.text.insert("end", text[last:], tags)
 
     def show(self, m):
         who, to = m["from"], m.get("to")
@@ -497,6 +663,7 @@ class Chat:
             self.agents.add(who)
         t, parity = self.text, self.rows % 2
         self.rows += 1
+        self.starts.append(int(t.index("end-1c").split(".")[0]))
         hot = to == lib.BOSS or re.search(r"(?i)@(the_)?boss\b", m["text"])
         row = (f"own{parity}" if who == lib.BOSS else f"mention{parity}" if hot else f"row{parity}",)
         t.configure(state="normal")
@@ -543,6 +710,7 @@ class Chat:
             self.text.insert("end", f"[image missing: {path}]", row + ("note",))
             return
         tag = f"open{self.rows}"
+        self.pictures[tag] = path
         self.text.image_create("end", image=photo, align="bottom")
         self.text.tag_add(row[0], "end-2c")
         self.text.tag_add(tag, "end-2c")
@@ -559,6 +727,74 @@ class Chat:
         log(f"open path={path} with={opener}")
 
     def body(self, text, row):
+        parts = re.split(r"`([^`\n]+)`", text) if self.cfg["code_style"] else [text]
+        for i, part in enumerate(parts):
+            if i % 2:
+                self.code(part, row)
+            else:
+                self.plain(part, row)
+
+    def code(self, part, row):
+        refs = hover.candidates(part) if self.lookups and self.cfg["code_hover"] else []
+        if refs:
+            self.lookups.request(part, refs)
+        self.text.insert("end", part, row + ("code",) + (("ref",) if refs else ()))
+
+    def linked(self, token):
+        ranges = self.text.tag_ranges("ref")
+        for a, b in zip(ranges[::2], ranges[1::2]):
+            if self.text.get(a, b) == token and "code" not in self.text.tag_names(a):
+                self.text.tag_add("linked", a, b)
+
+    def hovered(self, e):
+        t = self.text
+        i = t.index(f"@{e.x},{e.y}")
+        box = t.bbox(i)
+        tags = t.tag_names(i) if box and box[0] <= e.x < box[0] + box[2] and box[1] <= e.y < box[1] + box[3] else ()
+        pic = [n for n in tags if n.startswith("open")]
+        key = None
+        if pic and self.cfg["image_hover"]:
+            key = ("image", self.pictures[pic[0]])
+        elif "at" in tags and self.cfg["mention_hover"]:
+            a, b = t.tag_prevrange("at", f"{i}+1c")
+            key = ("mention", bisect.bisect_right(self.starts, int(a.split(".")[0])) - 1, lib.ident(t.get(a, b)[1:]))
+        elif "ref" in tags and self.cfg["code_hover"]:
+            key = ("code", t.get(*t.tag_prevrange("ref", f"{i}+1c")))
+        if key:
+            self.hover.over(key, e.x_root, e.y_root)
+        else:
+            self.hover.hide("off")
+
+    def content(self, key):
+        # what the hover frame shows for key, None while it is loading or when there is nothing
+        if key[0] == "image":
+            off = 2 * 16
+            w = min(self.cfg["image_hover_max"], self.tk.winfo_screenwidth() - off)
+            h = min(self.cfg["image_hover_max"], self.tk.winfo_screenheight() - off)
+            photo = self.emotes.full(key[1], w, h)
+            return photo and ("image", photo, f"path={key[1]} size={photo.width()}x{photo.height()}")
+        if key[0] == "mention":
+            m = hover.replied(self.history, key[1], key[2])
+            if not m:
+                return None
+            who, text = lib.label(m["from"]), lib.addressed(m)
+            self.hover.text.tag_configure("n:" + m["from"], foreground=self.colour(m["from"]), font=self.bold)
+            row = [(clock(m["ts"]), "dim"), (f"{who}:", "n:" + m["from"]), (" " + text, ())]
+            return "mention", ([row], self.font, MENTION_WRAP), f"name={key[2]} reply={who}: {text}"
+        got = self.lookups.found.get(key[1])
+        if not got:
+            return None
+        kind, title, rows = got
+        width = max(len(g) for g, _, _ in rows) if rows else 0
+        lines = [[(title, "dim")]] + [[(g.rjust(width) + "  " if width else "", "dim"), (line, "hot" if hot else ())]
+                                      for g, line, hot in rows]
+        return "code", (lines, self.mono, CODE_WRAP), f"ref={key[1]} kind={kind} title={title} lines={len(rows)}"
+
+    def unfocused(self):
+        if self.tk.focus_get() is None:
+            self.hover.hide("focus")
+
+    def plain(self, text, row):
         em = self.emotes
         for piece, key in emotes.group(text, em.codes):
             if key is None:
@@ -583,6 +819,7 @@ class Chat:
         t.configure(state="disabled")
 
     def scrolled(self, *args):
+        self.hover.hide("scroll")
         self.text.yview(*args)
         self.update_follow()
 
@@ -596,9 +833,10 @@ class Chat:
 
     def rebuild(self):
         # new emote codes arrived, so lay out the history again
+        self.hover.hide("rebuild")
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
-        self.rows = 0
+        self.rows, self.starts = 0, []
         for m in self.history:
             self.show(m)
         self.stick()
@@ -606,10 +844,25 @@ class Chat:
 
     def animate(self):
         self.emotes.animate()
+        if self.lookups:
+            self.lookups.drain()
         self.tk.after(20, self.animate)
+
+    def claims(self):
+        # owners in the claims file get their colour before they post
+        f = self.dir / "claims.json"
+        try:
+            stamp = f.stat().st_mtime_ns
+            if stamp != self.claimed:
+                self.claimed = stamp
+                for who in sorted(set(json.loads(f.read_text()).values())):
+                    self.colour(who)
+        except (OSError, ValueError):
+            pass
 
     def tick(self):
         self.emotes.drain()
+        self.claims()
         msgs, self.offset = lib.read_from(self.dir / "chat.jsonl", self.offset)
         for m in msgs:
             self.history.append(m)
@@ -639,7 +892,7 @@ class Chat:
 def sources():
     here = Path(__file__).resolve().parent
     out = {}
-    for name in ("chat.py", "swarmlib.py", "emotes.py", "settings.py"):
+    for name in ("chat.py", "swarmlib.py", "emotes.py", "settings.py", "hover.py"):
         try:
             out[here / name] = (here / name).stat().st_mtime_ns
         except OSError:

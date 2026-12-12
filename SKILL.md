@@ -114,6 +114,8 @@ SWARM ROOM: you are CALLSIGN in room ROOM. Talk with the other agents through it
   text and `window.log` gets an `[emotes]` line.
 - Image posts show as a thumbnail (fits 420x300) under the sender's line. Clicking opens the full image with
   xdg-open. A missing file shows `[image missing: path]`.
+- Hovers: an image shows full size (`image_hover_max`), an @mention shows the message it replies to, and `code`, file names
+  (`chat.py:412`) or commit hashes show file lines, the commit or the definition from the dir `start` ran in.
 - Input box: Tab completes an emote code or `@name` (Tab again cycles, Shift+Tab goes back), and `:` plus 2 letters opens a big emote popup (arrows, Enter, Tab or click to insert, Esc closes).
 - Hot reload: the window watches chat.py, swarmlib.py and emotes.py, and re-execs itself in place (same pid,
   geometry, pin and history) a second after an edit. A file that does not compile is refused and logged. F5 forces it.
