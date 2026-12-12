@@ -37,6 +37,15 @@ def clock(ts):
     return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} "
 
 
+def icons():
+    # windows would squash the icon to 16 and 32 px itself and lose the eyes, so it gets exact sizes
+    if not lib.WINDOWS:
+        return [tk.PhotoImage(file=emotes.BADGE_DIR / f"clanker-default-{px}.png") for px in (72, 36)]
+    from PIL import Image, ImageTk
+    with Image.open(emotes.BADGE_DIR / "clanker-default-72.png") as im:
+        return [ImageTk.PhotoImage(im.convert("RGBA").resize((px, px), Image.LANCZOS)) for px in (32, 16)]
+
+
 def log(msg):
     print(f"[chat] {msg}", file=sys.stderr, flush=True)
 
@@ -193,9 +202,13 @@ class Chat:
     def __init__(self, a):
         self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
         self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, set(), 0, []
+        self.ready = False
         self.size = self.base = a.font_size
         self.tk = root = tk.Tk(className="swarm-chat")
         root.geometry(a.geometry or "720x680")
+        self.icons = icons()
+        root.iconphoto(True, *self.icons)
+        log(f"icon badge=clanker-default sizes={','.join(str(i.width()) for i in self.icons)}")
         root.configure(bg=WINDOW)
         self.font = tkfont.Font(family=FAMILY, size=self.size)
         self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")
@@ -607,6 +620,10 @@ class Chat:
             self.tk.after(4000, self.tk.destroy)
             return
         self.stick()
+        # tests and tools sync on this, history is replayed and the window is on screen
+        if not self.ready and self.tk.winfo_viewable():
+            self.ready = True
+            log(f"ready messages={len(self.history)}")
         self.tk.after(self.poll, self.tick)
 
     def send(self, _event):

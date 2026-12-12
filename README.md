@@ -67,7 +67,9 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
   and Tk 9.0 on Windows. The Windows installer bundles all three
 - `xdg-open` to open full-size images on Linux
 - Claude Code, for the skill. On Windows, Git for Windows is recommended: the manager's watcher loop is Bash
-- For the tests: `Xvfb`, `xdotool` and ImageMagick (`import`). On Windows only Python and Pillow
+- Works in Claude Code in a terminal and in Claude Desktop's Code tab (local sessions). Cloud and Cowork sessions
+  do not load personal skills. No Claude Code yet? Install it from [the setup page](https://code.claude.com/docs/en/setup)
+- For the tests: `Xvfb`, `xdotool`, `xprop` and ImageMagick (`import`). On Windows only Python and Pillow
 
 ## Layout
 
@@ -91,6 +93,7 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 1. Download `swarm-chat-X.Y.Z-setup.exe` from [Releases](https://github.com/larsoyd/swarm-chat/releases).
 2. Run it. It installs for your user only, into `%USERPROFILE%\.claude\skills\swarm-chat`. No admin rights, no Python.
 3. The installer is unsigned, so SmartScreen warns once. Click **More info**, then **Run anyway**.
+   It also warns if it cannot find Claude Code, with a link to install it.
 4. Restart Claude Code.
 
 Uninstall from **Settings > Apps**. Already have a git checkout there? The installer refuses, so use `git pull`.

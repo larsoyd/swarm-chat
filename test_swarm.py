@@ -239,7 +239,10 @@ class TestCli(RoomCase):
         code = "import swarmlib; print(swarmlib.root())"
         out = subprocess.run([sys.executable, "-c", code], env=env, cwd=HERE, capture_output=True, text=True,
                              timeout=30).stdout.strip()
-        want = Path(tempfile.gettempdir(), "claude", "swarm") if swarmlib.WINDOWS else Path(f"/tmp/claude-{os.getuid()}/swarm")
+        if swarmlib.WINDOWS:
+            want = Path(tempfile.gettempdir(), "claude", "swarm")
+        else:
+            want = Path(f"/tmp/claude-{os.getuid()}/swarm")
         self.assertEqual(Path(out), want)
 
 
@@ -633,14 +636,27 @@ class TestWindowLife(unittest.TestCase):
         meta = json.loads(Path(self.root, "life", "window.json").read_text())
         self.addCleanup(lambda: window_alive(meta) and run("stop", "--room", "life", env=self.env))
         self.log = Path(self.root, "life", "window.log")
-        wait_for(lambda: "[chat] start room=life" in self.log.read_text(errors="replace"), 30, f"start line in {self.log}")
+        wait_for(lambda: "[chat] ready" in self.log.read_text(errors="replace"), 30, f"ready line in {self.log}")
         return meta
+
+    def test_ready_after_history_and_map(self):
+        Path(self.root, "life").mkdir()
+        Path(self.root, "life", "chat.jsonl").write_text("")
+        self.assertEqual(run("post", "--room", "life", "--as", "ada", "said early", env=self.env).returncode, 0)
+        self.start()
+        log = self.log.read_text(errors="replace")
+        self.assertLess(log.index("shown ada: said early"), log.index("[chat] ready messages=1"), log)
 
     def wait_exit(self, meta, secs, why):
         try:
             wait_for(lambda: not window_alive(meta), secs, f"window exit after {why}")
         except AssertionError as e:
             raise AssertionError(f"{e}, window.log:\n{self.log.read_text(errors='replace')[-2000:]}") from None
+
+    def test_window_icon_set(self):
+        self.start()
+        sizes = "32,16" if swarmlib.WINDOWS else "72,36"
+        self.assertIn(f"[chat] icon badge=clanker-default sizes={sizes}", self.log.read_text(errors="replace"))
 
     def test_clanker_badge_loads_from_disk(self):
         self.start()
@@ -813,6 +829,23 @@ class TestWindow(unittest.TestCase):
         self.shot(str(Path(SHOT).with_name("swarm-chatterino.png")))
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_window_icon_is_default_clanker(self):
+        from PIL import Image
+        self.start()
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        out = subprocess.run(["xprop", "-id", wid, "-notype", "32c", "_NET_WM_ICON"], capture_output=True, text=True,
+                             env=dict(os.environ, DISPLAY=self.x.display), timeout=10).stdout
+        self.assertIn("=", out, f"no _NET_WM_ICON on the window: {out!r}")
+        vals = [int(v) for v in out.split("=", 1)[1].replace(",", " ").split()]
+        want = []
+        for px in (72, 36):
+            with Image.open(HERE / "badges" / f"clanker-default-{px}.png") as im:
+                raw = im.convert("RGBA").tobytes()
+            argb = [raw[i + 3] << 24 | raw[i] << 16 | raw[i + 1] << 8 | raw[i + 2] for i in range(0, len(raw), 4)]
+            want += [px, px] + argb
+        self.assertEqual((len(vals), vals[:2], vals[2 + 72 * 72:4 + 72 * 72]), (len(want), [72, 72], [36, 36]))
+        self.assertEqual(vals, want, "icon pixels differ from the clanker-default badge")
+
     def test_badges_before_names(self):
         import emotes
         from PIL import Image
@@ -925,7 +958,7 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: "[chat] pin on" in self.wlog(), 5, "pin toggled by click")
         bump = time.time() + 5
         os.utime(skill / "swarmlib.py", (bump, bump))
-        wait_for(lambda: self.wlog().count("[chat] start") == 2, 10, "reload after touch")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "ready after the touch reload")
         log = self.wlog()
         self.assertIn("[chat] reloaded file=swarmlib.py", log)
         self.assertEqual(log.count("shown ada: before the reload"), 2, "history replayed after reload")
@@ -947,10 +980,10 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.wlog().count("[chat] start"), 2, "broken file must not reload")
         self.assertEqual(chat_pid(meta["pgid"]), pid)
         (skill / "emotes.py").write_text(good)
-        wait_for(lambda: self.wlog().count("[chat] start") == 3, 10, "reload once fixed")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 3, 10, "ready after the fixed reload")
         wid = window_ids(self.x.display, "swarm: g")[0]
         subprocess.run(["xdotool", "key", "--window", wid, "F5"], env=xenv, timeout=10)
-        wait_for(lambda: self.wlog().count("[chat] start") == 4, 10, "F5 reload")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 4, 10, "ready after F5")
         self.assertIn("[chat] reloaded file=F5", self.wlog())
         self.assertEqual(chat_pid(meta["pgid"]), pid)
         self.assertNotIn("Traceback", self.wlog())
@@ -1036,7 +1069,7 @@ class TestWindow(unittest.TestCase):
         wait_for(self.image_fully_visible, 3, "page down back to the bottom")
         bump = time.time() + 5
         os.utime(skill / "swarmlib.py", (bump, bump))
-        wait_for(lambda: self.wlog().count("[chat] start") == 2, 10, "reload")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "ready after reload")
         wait_for(lambda: self.wlog().count("[chat] image shown") >= 4, 10, "thumbnails after reload")
         wait_for(self.image_fully_visible, 3, "bottom after reload")
         self.assertNotIn("Traceback", self.wlog())
