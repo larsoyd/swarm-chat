@@ -505,7 +505,11 @@ class Options:
         # centred over the chat window, pulled back on screen near an edge
         x = chat.tk.winfo_rootx() + (chat.tk.winfo_width() - w) // 2
         y = chat.tk.winfo_rooty() + (chat.tk.winfo_height() - h) // 2
-        win.geometry(f"+{max(0, min(x, win.winfo_screenwidth() - w))}+{max(0, min(y, win.winfo_screenheight() - h))}")
+        # wm geometry places the frame around the client area, offset by the chat window's frame
+        fx, fy = (int(v) for v in re.findall(r"[+-](-?\d+)", chat.tk.wm_geometry()))
+        ox, oy = chat.tk.winfo_rootx() - fx, chat.tk.winfo_rooty() - fy
+        x, y = max(ox, min(x, win.winfo_screenwidth() - w)), max(oy, min(y, win.winfo_screenheight() - h))
+        win.geometry(f"+{x - ox}+{y - oy}")
         win.deiconify()
         win.after(100, self.list.focus_force)
 
