@@ -213,23 +213,36 @@ class TestCli(RoomCase):
         self.post("ada", "mine")
         self.assertEqual(self.read("ada"), [])
 
-    def test_long_text_truncated(self):
-        self.post("ada", "x" * 1000)
-        msg = json.loads(Path(self.root, self.room, "chat.jsonl").read_text().splitlines()[0])
-        self.assertLessEqual(len(msg["text"]), swarmlib.MAX_TEXT + 20)
-        self.assertIn("[cut ", msg["text"])
+    def chat(self):
+        return [json.loads(l) for l in Path(self.root, self.room, "chat.jsonl").read_text().splitlines()]
 
-    def test_long_post_warns_the_poster(self):
+    def test_long_post_splits_at_spaces(self):
+        text = " ".join(f"w{i:03d}" for i in range(200))
+        self.post("ada", text, to="bix")
+        msgs = self.chat()
+        self.assertEqual(len(msgs), 3)
+        self.assertTrue(all(len(m["text"]) <= swarmlib.MAX_TEXT for m in msgs))
+        self.assertEqual(" ".join(m["text"] for m in msgs), text)
+        self.assertEqual({(m["from"], m["to"], m["type"]) for m in msgs}, {("ada", "bix", "msg")})
+
+    def test_long_word_is_hard_split(self):
         r = run("post", "--room", self.room, "--as", "ada", "  " + "y" * 437 + "\n\n", env=self.env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stderr, "[swarm] posted cut at 400 chars, 37 over. it is in the room, do not repost, "
-                                   "keep later posts shorter\n")
-        msg = json.loads(Path(self.root, self.room, "chat.jsonl").read_text().splitlines()[0])
-        self.assertEqual(msg["text"], "y" * 400 + " [cut 37 chars]")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual([m["text"] for m in self.chat()], ["y" * 400, "y" * 37])
 
-    def test_post_at_the_cap_is_quiet(self):
+    def test_long_image_post_keeps_the_image_on_the_first_chunk(self):
+        tiny_image(Path(self.root, "shot.png"), (10, 200, 30))
+        r = run("post", "--room", self.room, "--as", "pixel", "--image", "shot.png", "x" * 450, env=self.env,
+                cwd=self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        msgs = self.chat()
+        self.assertEqual([(m["type"], "image" in m, m["text"]) for m in msgs],
+                         [("image", True, "x" * 400), ("msg", False, "x" * 50)])
+
+    def test_post_at_the_cap_is_one_quiet_message(self):
         r = run("post", "--room", self.room, "--as", "ada", "z" * 400, env=self.env)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual([m["text"] for m in self.chat()], ["z" * 400])
 
     def test_half_written_line_waits(self):
         log = Path(self.root, self.room, "chat.jsonl")

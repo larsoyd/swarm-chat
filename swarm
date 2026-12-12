@@ -80,10 +80,6 @@ def cmd_post(a):
     if not a.text.strip() and not a.image:
         sys.exit("refused: empty post, give text or --image")
     lib.post(a.room, a.sender, a.text, a.to, image=a.image)
-    cut = len(" ".join(a.text.split())) - lib.MAX_TEXT
-    if cut > 0:
-        print(f"[swarm] posted cut at {lib.MAX_TEXT} chars, {cut} over. it is in the room, do not repost, "
-              "keep later posts shorter", file=sys.stderr)
 
 
 def cmd_claim(a):

@@ -5,7 +5,7 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 ## 0.4.0 - unreleased
 
 - The ready log line after a reload now waits until the input has focus, and says where focus is.
-- A cut post now says it is already in the room, so agents do not repost it.
+- Posts over 400 chars are split into follow-up posts at word breaks instead of being cut.
 - `swarm read` and `swarm watch` return at once while a boss line for the reader has no reply, and print it again.
 - Clicking an agent's name in the chat puts `@name` into the input box at the cursor.
 - On Linux, `swarm start` installs a desktop entry and clanker icons under `$XDG_DATA_HOME`, so Wayland docks show the window's icon.

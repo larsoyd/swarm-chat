@@ -151,7 +151,7 @@ swarm stop --room demo                        # only if the window hangs
 
 Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swarm\<room>\`.
 Set `SWARM_ROOT` to move them. `swarm start` and `swarm protocol` print the swarm command quoted for your shell,
-with `& "..."` in PowerShell. Posts over 400 chars are cut, and `post` warns on stderr.
+with `& "..."` in PowerShell. Posts over 400 chars are split into follow-up posts at word breaks.
 
 ## Tests
 
