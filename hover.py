@@ -15,6 +15,7 @@ IDENT = re.compile(r"(?:\w+\.)*([A-Za-z_]\w*)(?:\(\))?")
 QUOTED = r"\"(?:\\.|[^\"\\])*\"?|'[^']*'?"
 WORD = re.compile(rf"(?:{QUOTED}|[^\s\"'])+|\s+")
 ROWS, WIDE, STAT = 12, 120, 16
+GITHUB = re.compile(r"(?:git@github\.com:|(?:https|ssh)://(?:[^@/]+@)?github\.com/)([\w.-]+)/([\w.-]+?)(?:\.git)?/?")
 KEYWORDS = ("and as assert async await break case catch class const continue def del elif else enum except export "
             "extends false False finally fn for from func function if impl import in is lambda let match mut None "
             "nonlocal not null or pass pub raise return self static struct switch this throw true True try type use "
@@ -196,11 +197,22 @@ def git(project, *args):
     return r.stdout if r.returncode == 0 else None
 
 
-def find(project, path):
+def inside(project, rel):
+    # the real file under the project, None for anything that leaves it, links included
     root = project.resolve()
-    p = (root / path).resolve()
-    if p.is_relative_to(root) and p.is_file():
-        return p.relative_to(root).as_posix()
+    p = (root / rel).resolve()
+    return p if p.is_relative_to(root) and p.is_file() else None
+
+
+def commit_url(remote, sha):
+    m = GITHUB.fullmatch(remote.strip())
+    return m and f"https://github.com/{m[1]}/{m[2]}/commit/{sha}"
+
+
+def find(project, path):
+    p = inside(project, path)
+    if p:
+        return p.relative_to(project.resolve()).as_posix()
     hits = (git(project, "ls-files", "-z", "--", f":(glob)**/{path}") or "").split("\0")
     hits = sorted((h for h in hits if h), key=lambda h: (len(h), h))
     return hits[0] if hits else None
@@ -214,21 +226,23 @@ def view(project, rel, a, b):
 
 
 def lookup(project, refs):
-    # first ref that resolves wins: (kind, title, rows of (gutter, text, hot)), None when nothing does
+    # first ref that resolves wins as (kind, title, rows of (gutter, text, hot), click target), else None
     for ref in refs:
         if ref[0] == "file":
             rel = find(project, ref[1])
-            if rel:
-                return "file", *view(project, rel, ref[2], ref[3])
+            path = rel and inside(project, rel)
+            if path:
+                return "file", *view(project, rel, ref[2], ref[3]), path
         elif ref[0] == "commit":
-            if git(project, "cat-file", "-e", f"{ref[1]}^{{commit}}") is None:
+            sha = (git(project, "rev-parse", "--verify", "-q", f"{ref[1]}^{{commit}}") or "").strip()
+            if not sha:
                 continue
-            out = git(project, "show", "--stat", "--date=short", "--format=%h %an %ad%n%s", ref[1]) or ""
+            out = git(project, "show", "--stat", "--date=short", "--format=%h %an %ad%n%s", sha) or ""
             lines = [clip(line, WIDE) for line in out.splitlines() if line.strip()][:STAT]
-            return "commit", lines[0], [("", line, i == 0) for i, line in enumerate(lines[1:])]
+            return "commit", lines[0], [("", line, i == 0) for i, line in enumerate(lines[1:])], sha
         else:
             out = git(project, "grep", "-n", "-I", "-w", "-E", f"(def|class) {ref[1]}")
             if out:
                 rel, n, _ = out.splitlines()[0].split(":", 2)
-                return "def", *view(project, rel, int(n), int(n))
+                return "def", *view(project, rel, int(n), int(n)), None
     return None

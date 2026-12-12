@@ -1015,21 +1015,21 @@ class TestHover(unittest.TestCase):
 
     def test_lookup_file_with_lines(self):
         d, _ = self.repo()
-        kind, title, rows = self.h.lookup(d, self.h.candidates("src/lex.py:20"))
+        kind, title, rows, _ = self.h.lookup(d, self.h.candidates("src/lex.py:20"))
         self.assertEqual((kind, title, len(rows)), ("file", "src/lex.py:20", 12))
         self.assertEqual(rows[0], ("15", "x15 = 15", False))
         self.assertEqual([r[1] for r in rows if r[2]], ["x20 = 20"])
         (d / "src" / "wide.py").write_text("y = '" + "w" * 300 + "'\n")
-        _, _, rows = self.h.lookup(d, self.h.candidates("src/wide.py"))
+        _, _, rows, _ = self.h.lookup(d, self.h.candidates("src/wide.py"))
         self.assertEqual((len(rows[0][1]), rows[0][1][-1]), (self.h.WIDE, "\u2026"), "long lines end in an ellipsis")
-        kind, title, rows = self.h.lookup(d, self.h.candidates("lex.py"))
+        kind, title, rows, _ = self.h.lookup(d, self.h.candidates("lex.py"))
         self.assertEqual((kind, title, rows[0]), ("file", "src/lex.py", ("1", "x1 = 1", False)), "bare name found")
         self.assertIsNone(self.h.lookup(d, self.h.candidates("../../etc/passwd")), "stays under the project")
         self.assertIsNone(self.h.lookup(d, self.h.candidates("nope.py:3")))
 
     def test_lookup_commit_summary(self):
         d, head = self.repo()
-        kind, title, rows = self.h.lookup(d, self.h.candidates(head[:9]))
+        kind, title, rows, _ = self.h.lookup(d, self.h.candidates(head[:9]))
         self.assertEqual(kind, "commit")
         self.assertTrue(title.startswith(head[:7]) and " t " in title, title)
         self.assertEqual(rows[0][1], "Add the lexer")
@@ -1038,13 +1038,40 @@ class TestHover(unittest.TestCase):
 
     def test_lookup_definition(self):
         d, _ = self.repo()
-        kind, title, rows = self.h.lookup(d, self.h.candidates("lexer.tokenize()"))
+        kind, title, rows, _ = self.h.lookup(d, self.h.candidates("lexer.tokenize()"))
         self.assertEqual((kind, title), ("def", "src/lex.py:30"))
         self.assertEqual([r[1] for r in rows if r[2]], ["def tokenize(s):"])
         self.assertIsNone(self.h.lookup(d, self.h.candidates("nothing_here")))
         (d / "src" / "fit.py").write_text("def fit_size(w):\n    pass\n\n\ndef fit(path):\n    pass\n")
         subprocess.run(["git", "-C", str(d), "add", "."], check=True, timeout=10)
         self.assertEqual(self.h.lookup(d, self.h.candidates("fit"))[1], "src/fit.py:5", "whole word only")
+
+    def test_lookup_names_what_a_click_opens(self):
+        d, head = self.repo()
+        self.assertEqual(self.h.lookup(d, self.h.candidates("lex.py:3"))[3], d.resolve() / "src" / "lex.py")
+        self.assertEqual(self.h.lookup(d, self.h.candidates(head[:9]))[3], head, "the full hash")
+        self.assertIsNone(self.h.lookup(d, self.h.candidates("tokenize"))[3], "a definition opens nothing")
+
+    def test_inside_keeps_files_under_the_project(self):
+        d, _ = self.repo()
+        (d / "out.txt").symlink_to("/etc/hostname")
+        subprocess.run(["git", "-C", str(d), "add", "out.txt"], check=True, timeout=10)
+        self.assertEqual(self.h.inside(d, "src/lex.py"), d.resolve() / "src" / "lex.py")
+        self.assertEqual(self.h.inside(d, "src/../src/lex.py"), d.resolve() / "src" / "lex.py")
+        for rel in ("../x.py", "src/../../x.py", "/etc/hostname", "out.txt", "src", "nope.py"):
+            self.assertIsNone(self.h.inside(d, rel), rel)
+        self.assertIsNone(self.h.lookup(d, self.h.candidates("out.txt")), "a link out of the project stays text")
+
+    def test_commit_url_from_github_remotes(self):
+        url = self.h.commit_url
+        want = "https://github.com/own-er/re.po/commit/abc1234"
+        for remote in ("git@github.com:own-er/re.po.git", "git@github.com:own-er/re.po",
+                       "https://github.com/own-er/re.po.git", "https://github.com/own-er/re.po/",
+                       "ssh://git@github.com/own-er/re.po.git", "https://tok@github.com/own-er/re.po\n"):
+            self.assertEqual(url(remote, "abc1234"), want, remote)
+        for remote in ("git@gitlab.com:o/r.git", "https://github.com.evil.org/o/r", "https://github.com/o",
+                       "/srv/git/r.git", "", "https://github.com/o/r/extra"):
+            self.assertIsNone(url(remote, "abc1234"), remote)
 
     def test_lookup_prefers_the_shortest_path(self):
         d, _ = self.repo()
@@ -2281,6 +2308,53 @@ class TestWindow(unittest.TestCase):
         subprocess.run(["xdotool", "click", "4"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
         wait_for(lambda: "[chat] hover hidden why=scroll" in self.wlog(), 5, "hidden on scroll")
         self.assertNotIn("Traceback", self.wlog())
+
+    def click_refs(self, cfg):
+        # a file chip, a file whose reveal fails and a bare commit, each clicked, returns what was run
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps(cfg))
+        repo = Path(self.root, "repo")
+        repo.mkdir()
+        head = code_repo(repo)
+        (repo / "src" / "other.py").write_text("y = 1\n")
+        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "git@github.com:own/proj.git"], check=True,
+                       timeout=10)
+        captured = Path(self.root, "captured.txt")
+        opener = Path(self.root, "fake-open")
+        opener.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> {captured}\ncase "$*" in *other.py*) exit 1;; esac\n')
+        opener.chmod(0o755)
+        self.env["SWARM_OPEN"] = str(opener)
+        self.start(cwd=repo)
+        self.post("ada", "see `src/lex.py`")
+        self.post("bix", "and `src/other.py`")
+        self.post("cog", f"landed in {head[:9]}")
+        wait_for(lambda: self.wlog().count("[chat] lookup ") >= 3, 10, "lookups")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/click.png")
+        bands = self.bands(im)
+        for n, b in enumerate(bands[:3], 1):
+            self.move(*self.last_light(im, b))
+            wait_for(lambda: self.wlog().count("[chat] hover kind=code ") >= n, 5, f"hover over ref {n}")
+            subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+            time.sleep(0.5)
+            self.away(n)
+        time.sleep(1)
+        self.assertNotIn("Traceback", self.wlog())
+        return repo.resolve(), head, captured.read_text().splitlines() if captured.exists() else []
+
+    def test_click_shows_files_and_opens_commits(self):
+        repo, head, got = self.click_refs({})
+        show = ("call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 "
+                "--method org.freedesktop.FileManager1.ShowItems ['{}'] ")
+        self.assertEqual(got, [show.format((repo / "src" / "lex.py").as_uri()),
+                               show.format((repo / "src" / "other.py").as_uri()), str(repo / "src"),
+                               f"https://github.com/own/proj/commit/{head}"])
+        self.assertIn(f"[chat] open kind=file path={repo}/src/lex.py with=gdbus code=0", self.wlog())
+        self.assertIn(f"[chat] open kind=commit sha={head} url=https://github.com/own/proj/commit/{head}", self.wlog())
+
+    def test_click_off_by_setting(self):
+        _, _, got = self.click_refs({"click_files": False, "click_commits": False})
+        self.assertEqual(got, [])
+        self.assertEqual(self.wlog().count("[chat] hover kind=code "), 3, "hover still works")
 
     def test_command_chips_coloured(self):
         import chat

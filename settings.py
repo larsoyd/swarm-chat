@@ -12,6 +12,8 @@ SPEC = {
     "emote_popup": (True, "Emotes", "Typing : and two letters opens the emote list"),
     "code_style": (True, "Code", "Style inline code"),
     "code_hover": (True, "Code", "Hovering code, file names or commits shows their context"),
+    "click_files": (True, "Code", "Clicking a file name shows it in the file manager"),
+    "click_commits": (True, "Code", "Clicking a commit opens it on GitHub"),
     "emote_every": (3, "Agents", "Agents put an emote in about one message in N, findings never"),
     "banter": (True, "Agents", "Agents banter and react to each other"),
     "banter_every": (3, "Agents", "About one agent message in N is banter"),
