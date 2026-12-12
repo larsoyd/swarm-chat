@@ -276,6 +276,7 @@ class Hover:
                             takefocus=0)
         self.text.tag_configure("dim", foreground=DIM)
         self.text.tag_configure("hot", background=HOT)
+        top.bind("<Map>", lambda e: e.widget is top and log(f"hover mapped at={top.winfo_rootx()},{top.winfo_rooty()}"))
 
     def over(self, key, x, y):
         self.at = x, y
@@ -304,37 +305,32 @@ class Hover:
             self.pic.pack()
         else:
             self.fill(*what)
-        # mapped off screen first so wrapped lines can be counted before it is placed
-        self.top.geometry("+-10000+-10000")
+        # sized and placed while withdrawn, then mapped once on screen: a map off screen blanks wayfire
+        box = self.move()
         self.top.deiconify()
-        self.top.update_idletasks()
-        if kind == "mention":
-            self.text.configure(height=self.text.count("1.0", "end", "update", "displaylines"))
         self.top.lift()
-        self.move()
         self.shown = True
-        log(f"hover kind={kind} {info}")
+        log(f"hover kind={kind} {info} box={box}")
 
-    def fill(self, rows, font, wrap):
+    def fill(self, rows, font, width):
         t = self.text
-        t.configure(state="normal", font=font, wrap="word" if wrap == MENTION_WRAP else "none")
+        t.configure(state="normal", font=font, wrap="none")
         t.delete("1.0", "end")
         for row in rows:
             for piece, tag in row:
                 t.insert("end", piece, tag)
             t.insert("end", "\n")
         t.delete("end-2c")
-        widest = max(sum(len(p) for p, _ in row) for row in rows)
-        t.configure(width=min(widest, wrap), height=len(rows), state="disabled")
+        t.configure(width=width, height=len(rows), state="disabled")
         t.pack()
 
     def move(self):
         self.top.update_idletasks()
         w, h = self.top.winfo_reqwidth(), self.top.winfo_reqheight()
         x, y = hover.place(*self.at, w, h, self.top.winfo_screenwidth(), self.top.winfo_screenheight())
-        self.top.geometry(f"+{x}+{y}")
-        # without this the move waits behind the off screen map and the frame stays out of sight
+        self.top.geometry(f"{w}x{h}+{x}+{y}")
         self.top.update_idletasks()
+        return f"{w}x{h}+{x}+{y}"
 
     def hide(self, why):
         if self.job:
@@ -910,7 +906,11 @@ class Chat:
             who, text = lib.label(m["from"]), lib.addressed(m)
             self.hover.text.tag_configure("n:" + m["from"], foreground=self.colour(m["from"]), font=self.bold)
             row = [(clock(m["ts"]), "dim"), (f"{who}:", "n:" + m["from"]), (" " + text, ())]
-            return "mention", ([row], self.font, MENTION_WRAP), f"name={key[2]} reply={who}: {text}"
+            measure = lambda piece, tag: (self.bold if tag != "dim" and tag else self.font).measure(piece)
+            zero = self.font.measure("0")
+            lines = hover.wrap(row, measure, MENTION_WRAP * zero)
+            cols = -(-max(sum(measure(p, tag) for p, tag in line) for line in lines) // zero)
+            return "mention", (lines, self.font, cols), f"name={key[2]} reply={who}: {text}"
         got = self.lookups.found.get(key[1])
         if not got:
             return None
@@ -918,7 +918,8 @@ class Chat:
         width = max(len(g) for g, _, _ in rows) if rows else 0
         lines = [[(title, "dim")]] + [[(g.rjust(width) + "  " if width else "", "dim"), (line, "hot" if hot else ())]
                                       for g, line, hot in rows]
-        return "code", (lines, self.mono, CODE_WRAP), f"ref={key[1]} kind={kind} title={title} lines={len(rows)}"
+        cols = min(CODE_WRAP, max(sum(len(p) for p, _ in line) for line in lines))
+        return "code", (lines, self.mono, cols), f"ref={key[1]} kind={kind} title={title} lines={len(rows)}"
 
     def unfocused(self):
         if self.tk.focus_get() is None:

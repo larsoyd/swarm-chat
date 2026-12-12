@@ -744,6 +744,14 @@ class TestHover(unittest.TestCase):
         self.assertEqual(place(100, 700, 300, 200, 1024, 768), (116, 484), "flips up at the bottom")
         self.assertEqual(place(100, 300, 300, 760, 1024, 768), (116, 0), "too tall pins to the top")
 
+    def test_wrap_segments_by_width(self):
+        measure = lambda piece, tag: len(piece) * (2 if tag == "b" else 1)
+        got = self.h.wrap([("1:05 ", "dim"), ("ann:", "b"), (" one two three four", None)], measure, 18)
+        self.assertEqual(got, [[("1:05 ", "dim"), ("ann:", "b"), (" one ", None)], [("two three four", None)]])
+        self.assertEqual(self.h.wrap([("short", None)], measure, 16), [[("short", None)]])
+        self.assertEqual(self.h.wrap([("abcdefghijkl", None)], measure, 5), [[("abcde", None)], [("fghij", None)],
+                                                                             [("kl", None)]], "long words break")
+
     def repo(self):
         d = Path(tempfile.mkdtemp(prefix="swarm-repo-"))
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
@@ -1824,6 +1832,11 @@ class TestWindow(unittest.TestCase):
         px = im.load()
         below = [y for x in range(im.width) for y in range(bands[3][1] + 1, im.height) if px[x, y] == gold]
         self.assertTrue(below, "replied name in gold inside the frame under the row")
+        maps = [l for l in self.wlog().splitlines() if "[chat] hover mapped" in l]
+        self.assertEqual(len(maps), 1, f"mapped once per show {maps}")
+        x, y = map(int, maps[0].split("at=")[1].split(","))
+        self.assertTrue(0 <= x < 1024 and 0 <= y < 768, f"mapped on screen {maps}")
+        self.assertNotIn("-10000", self.wlog())
         self.away(1)
         self.post("cog", "@nobody around?")
         wait_for(lambda: "shown cog:" in self.wlog(), 5, "row without a reply")

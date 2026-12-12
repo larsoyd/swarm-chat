@@ -60,6 +60,36 @@ def place(x, y, w, h, sw, sh, off=16):
     return max(0, min(px, sw - w)), max(0, min(py, sh - h))
 
 
+def wrap(segments, measure, width):
+    # word wraps (text, tag) pieces into lines no wider than width, measure(text, tag) gives the width
+    lines, line, used = [], [], 0
+
+    def add(piece, tag):
+        if line and line[-1][1] == tag:
+            line[-1] = (line[-1][0] + piece, tag)
+        else:
+            line.append((piece, tag))
+
+    for text, tag in segments:
+        for word in re.findall(r"\S+\s*|\s+", text):
+            while word:
+                size = measure(word.rstrip(), tag)
+                if used and used + size > width:
+                    lines.append(line)
+                    line, used = [], 0
+                    continue
+                cut = len(word)
+                while cut > 1 and measure(word[:cut].rstrip(), tag) > width:
+                    cut -= 1
+                add(word[:cut], tag)
+                used += measure(word[:cut], tag)
+                word = word[cut:]
+                if word:
+                    lines.append(line)
+                    line, used = [], 0
+    return lines + [line] if line else lines
+
+
 def toplevel(cwd):
     try:
         r = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
