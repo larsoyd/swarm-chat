@@ -2234,7 +2234,7 @@ class TestWindow(unittest.TestCase):
             for s in steps:
                 self.keys(s) if s in ("Home", "End") or "+" in s else self.type(s)
             self.keys("Return")
-            wait_for(lambda: len(self.boss_texts()) >= n, 5, f"boss message {n}")
+            wait_for(lambda n=n: len(self.boss_texts()) >= n, 5, f"boss message {n}")
         self.assertEqual(self.boss_texts(), [want for want, _ in cases])
         self.type("copy box")
         self.keys("ctrl+a", "ctrl+c")
@@ -2307,6 +2307,8 @@ class TestWindow(unittest.TestCase):
             c = chat.Chat(argparse.Namespace(dir=self.root + "/g", room="g", font_size=16, geometry=None, pin=False,
                                              max_hours=0.01, poll_ms=300))
             self.assertEqual(c.text.cget("cursor"), "xterm", "text cursor over the chat")
+            for opt in ("selectbackground", "inactiveselectbackground", "selectforeground"):
+                self.assertEqual(c.entry.cget(opt), c.text.cget(opt), f"input {opt} matches the chat")
             c.tk.destroy()
         finally:
             os.environ.pop("SWARM_EMOTE_CACHE")

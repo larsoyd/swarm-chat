@@ -30,7 +30,7 @@ import swarmlib as lib  # noqa: E402
 # chatterino dark theme
 WINDOW, ROW, ALT, FG, DIM = "#111111", "#191919", "#222222", "#ffffff", "#8c7f7f"
 INPUT, BORDER, HINT, THUMB = "#242424", "#333333", "#5d5555", "#575757"
-PICKED, HOVER, ACCENT, POP_ROWS, POP_CAP = "#3a3a3a", "#2e2e2e", "#9146ff", 7, 30
+SELECT, PICKED, HOVER, ACCENT, POP_ROWS, POP_CAP = "#505050", "#3a3a3a", "#2e2e2e", "#9146ff", 7, 30
 MENTION = ("#4c2c31", "#503035")
 OWN = ("#0e4371", "#134876")
 # twitch default name colours as chatterino shows them on dark
@@ -518,7 +518,7 @@ class Chat:
         scroll.pack(side="right", fill="y")
         self.text = tk.Text(root, bg=ROW, fg=FG, wrap="word", relief="flat", highlightthickness=0, padx=0, pady=0,
                             font=self.font, yscrollcommand=scroll.set, state="disabled", cursor="xterm",
-                            selectbackground="#505050", inactiveselectbackground="#505050", selectforeground="")
+                            selectbackground=SELECT, inactiveselectbackground=SELECT, selectforeground="")
         self.text.pack(fill="both", expand=True)
         scroll.config(command=self.scrolled)
         self.follow = True
@@ -593,7 +593,8 @@ class Chat:
         box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
         # wraps and grows a line at a time up to INPUT_LINES, then scrolls
         self.entry = tk.Text(box, bg=INPUT, fg=FG, insertbackground=FG, relief="flat", highlightthickness=0,
-                             font=self.font, wrap="word", undo=True, maxundo=-1, width=1, height=1, padx=0, pady=5)
+                             font=self.font, wrap="word", undo=True, maxundo=-1, width=1, height=1, padx=0, pady=5,
+                             selectbackground=SELECT, inactiveselectbackground=SELECT, selectforeground="")
         self.entry.pack(fill="x", padx=6)
         self.lines = 1
         self.hint = tk.Label(box, text="Send message as THE_BOSS...", bg=INPUT, fg=HINT, font=self.font)
