@@ -2218,6 +2218,61 @@ class TestWindow(unittest.TestCase):
         self.assertIn("ada: copy these words", self.clipboard(), "no chat selection left, the box keeps its copy")
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_input_editing_keys(self):
+        self.start()
+        self.focus()
+        cases = (("replaced", ("first draft", "ctrl+a", "replaced")),
+                 ("one two", ("one two three", "ctrl+BackSpace")),
+                 ("keep these words", ("keep these words", "ctrl+BackSpace", "ctrl+z")),
+                 ("alpha", ("alpha beta", "ctrl+BackSpace", "ctrl+z", "ctrl+shift+z")),
+                 ("gamma", ("gamma delta", "ctrl+BackSpace", "ctrl+z", "ctrl+y")),
+                 ("rest", ("drop rest", "Home", "ctrl+Delete")),
+                 ("abc", ("b", "Home", "a", "End", "c")),
+                 ("x cut me", ("cut me", "ctrl+a", "ctrl+x", "x ", "ctrl+v")),
+                 ("cut me", ("old", "ctrl+a", "ctrl+v")))
+        for n, (_want, steps) in enumerate(cases, 1):
+            for s in steps:
+                self.keys(s) if s in ("Home", "End") or "+" in s else self.type(s)
+            self.keys("Return")
+            wait_for(lambda: len(self.boss_texts()) >= n, 5, f"boss message {n}")
+        self.assertEqual(self.boss_texts(), [want for want, _ in cases])
+        self.type("copy box")
+        self.keys("ctrl+a", "ctrl+c")
+        self.assertEqual(self.clipboard(), "copy box", "ctrl+c copies the box selection")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def box(self, name):
+        # the left edge of the input box is plain input colour from top to bottom
+        im = self.shot(f"{self.root}/{name}.png")
+        px = im.load()
+        return im, [y for y in range(im.height) if px[9, y] == (0x24, 0x24, 0x24)]
+
+    def inked(self, im, top, bottom):
+        px = im.load()
+        return sum(1 for x in range(13, 600) for y in range(top, bottom) if min(px[x, y]) > 200)
+
+    def test_input_wraps_and_grows_to_a_cap(self):
+        self.start()
+        self.focus()
+        time.sleep(0.5)
+        one = len(self.box("one")[1])
+        words = " ".join(f"word{i:02}" for i in range(45))
+        typed = [words[:70] + " zzend", words[70:] + " qqend", " more words past the cap still scroll into view"]
+        self.type(typed[0])
+        im, rows = self.box("two")
+        line = len(rows) - one
+        self.assertGreater(line, 10, f"box grows to two lines one={one} two={len(rows)}")
+        self.assertGreater(self.inked(im, rows[-1] - line, rows[-1]), 20, "the last typed word shows on line two")
+        for i, name in ((1, "cap"), (2, "cap2")):
+            self.type(typed[i])
+            im, rows = self.box(name)
+            self.assertEqual(len(rows), one + 3 * line, f"box stops at four lines after part {i}")
+            self.assertGreater(self.inked(im, rows[-1] - line, rows[-1]), 20, f"newest words visible after part {i}")
+            self.assertGreater(self.inked(im, rows[0], rows[0] + line), 20, f"top line is whole text after part {i}")
+        self.sent(" ".join("".join(typed).split()), 1)
+        self.assertEqual(len(self.box("after")[1]), one, "box shrinks back to one line after sending")
+        self.assertNotIn("Traceback", self.wlog())
+
     def test_selection_visible_with_text_cursor(self):
         self.start()
         self.post("ada", "select this whole line of words please")
