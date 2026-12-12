@@ -14,6 +14,7 @@ import time
 import types
 import unittest
 import unittest.mock
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -465,10 +466,13 @@ class TestMacOS(unittest.TestCase):
 
 SHELL_WINDOWS = r"""
 $out = @(foreach ($w in (New-Object -ComObject Shell.Application).Windows()) {
-  $p = $null; $sel = @()
-  try { $p = $w.Document.Folder.Self.Path; $sel = @($w.Document.SelectedItems() | ForEach-Object { $_.Path }) } catch {}
+  $p = $null; $sel = @(); $focus = $null
+  try {
+    $p = $w.Document.Folder.Self.Path; $focus = $w.Document.FocusedItem.Path
+    $items = $w.Document.SelectedItems(); $sel = @(for ($i = 0; $i -lt $items.Count; $i++) { $items.Item($i).Path })
+  } catch { $sel = @("!" + $_) }
   if ($env:SWARM_KEEP -and ($env:SWARM_KEEP -split ',') -notcontains [string][int64]$w.HWND) { $w.Quit() }
-  [pscustomobject]@{ hwnd = [int64]$w.HWND; url = $w.LocationURL; path = $p; selected = $sel }
+  [pscustomobject]@{ hwnd = [int64]$w.HWND; url = $w.LocationURL; path = $p; selected = $sel; focused = $focus }
 })
 ConvertTo-Json -InputObject $out -Compress -Depth 3
 """
@@ -488,7 +492,7 @@ on run argv
     set out to "#windows " & (count of every Finder window) & linefeed
     repeat with w in (every Finder window)
       try
-        set p to POSIX path of (target of w as alias)
+        set p to URL of (target of w)
         if (count of argv) > 0 and p starts with item 1 of argv then
           close w
         else
@@ -591,8 +595,9 @@ class TestRealOpen(unittest.TestCase):
             paths, err = self.osascript(script)
             if paths is None:
                 return False, err
+            paths = [urllib.parse.unquote(p.removeprefix("file://")) for p in paths]
             return any(self.same(p, want) for p in paths), paths
-        self.addCleanup(self.osascript, FINDER_WINDOWS, str(self.dir))
+        self.addCleanup(self.osascript, FINDER_WINDOWS, self.dir.as_uri())
         return probe
 
     def pids(self):
