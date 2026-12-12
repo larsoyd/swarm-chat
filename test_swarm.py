@@ -677,6 +677,14 @@ class TestAtHits(unittest.TestCase):
         self.assertEqual(len(chat.at_hits("", [f"a{i}" for i in range(50)])), chat.POP_CAP)
 
 
+class TestSpin(unittest.TestCase):
+    def test_spinboxes_follow_limits(self):
+        import chat
+        self.assertEqual(chat.spin("temperature"), {"from_": 0.0, "to": 1.0, "increment": 0.1})
+        self.assertEqual(chat.spin("emote_every"), {"from_": 1, "to": 20, "increment": 1})
+        self.assertEqual(chat.spin("max_subagents"), {"from_": 1, "to": 8, "increment": 1})
+
+
 def code_repo(d):
     (d / "src").mkdir()
     (d / "src" / "lex.py").write_text("".join(f"x{i} = {i}\n" for i in range(1, 30)) +
@@ -1551,6 +1559,17 @@ class TestWindow(unittest.TestCase):
         with Image.open(path) as im:
             return im.convert("RGB")
 
+    def runs(self, im, y, colour):
+        px, out, start = im.load(), [], None
+        for x in range(im.width + 1):
+            hit = x < im.width and px[x, y] == colour
+            if hit and start is None:
+                start = x
+            elif not hit and start is not None:
+                out.append(x - start)
+                start = None
+        return out
+
     def test_options_dialog(self):
         self.qx_fixture(0)
         self.start()
@@ -1559,17 +1578,30 @@ class TestWindow(unittest.TestCase):
         pid = chat_pid(self.pgid)
         cfg = Path(self.env["SWARM_CONFIG"])
         main = window_ids(self.x.display, "swarm: g")[0]
-        self.click(main, -64, -28)
-        wait_for(lambda: "[chat] options open" in self.wlog(), 5, "options opened by the bar label")
+        bar = self.window_shot(main, "swarm-bar.png")
+        gear = [(x, y) for x in range(620, 680) for y in range(640, 670) if bar.getpixel((x, y)) == (0x8c, 0x7f, 0x7f)]
+        self.assertGreater(len(gear), 60, "a solid gear left of pin")
+        xs, ys = [p[0] for p in gear], [p[1] for p in gear]
+        self.click(main, (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
+        wait_for(lambda: "[chat] options open" in self.wlog(), 5, "options opened by the gear")
         opts = self.options_window()
         time.sleep(0.5)
-        self.shot(str(Path(SHOT).with_name("swarm-options-images.png")))
+        im = self.window_shot(opts, "swarm-options-images.png")
+        self.assertEqual(im.size, (640, 420), "shot cropped to the dialog")
+        buttons = self.runs(im, im.height - 13, (0x24, 0x24, 0x24))
+        self.assertEqual(len(buttons), 4, buttons)
+        self.assertEqual(len(set(buttons[1:])), 1, f"OK, Cancel and Apply share a width {buttons}")
         self.keys("Escape")
         wait_for(lambda: not window_ids(self.x.display, "swarm options"), 5, "Esc cancels")
         self.focus()
+        self.type("half typed")
         self.keys("ctrl+comma")
-        wait_for(lambda: self.wlog().count("[chat] options open") == 2, 5, "options opened by Ctrl+comma")
+        wait_for(lambda: self.wlog().count("[chat] options open") == 2, 5, "options opened by Ctrl+comma in the entry")
         opts = self.options_window()
+        self.focus()
+        self.keys("ctrl+comma")
+        wait_for(lambda: "[chat] options raised" in self.wlog(), 5, "a second Ctrl+comma raises the open dialog")
+        self.assertEqual(window_ids(self.x.display, "swarm options"), [opts])
         self.keys("Down")
         wait_for(lambda: "[chat] options page=Mentions" in self.wlog(), 5, "Mentions page")
         self.keys("Tab", "space")
@@ -1578,10 +1610,18 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: cfg.exists(), 5, "Apply writes the config")
         self.assertIs(json.loads(cfg.read_text())["mention_hover"], False)
         self.assertIn(f"[chat] options saved keys=mention_hover path={cfg}", self.wlog())
+        self.click(opts, 40, 93)
+        wait_for(lambda: "[chat] options page=Agents" in self.wlog(), 5, "Agents page by click")
+        time.sleep(0.3)
+        self.window_shot(opts, "swarm-options-agents.png")
+        self.keys("Tab", "Up")
+        self.click(opts, -50, -22)
+        wait_for(lambda: json.loads(cfg.read_text())["emote_every"] == 4, 5, "spinbox steps up by one")
+        self.keys("Tab", "Tab", "Up")
+        self.click(opts, -50, -22)
+        wait_for(lambda: json.loads(cfg.read_text())["temperature"] == 0.6, 5, "temperature steps by 0.1")
         self.click(opts, 40, 55)
         wait_for(lambda: "[chat] options page=Emotes" in self.wlog(), 5, "Emotes page by click")
-        time.sleep(0.3)
-        self.shot(str(Path(SHOT).with_name("swarm-options-emotes.png")))
         self.keys("Tab", "space")
         self.click(opts, -150, -22)
         wait_for(lambda: not window_ids(self.x.display, "swarm options"), 5, "Cancel closes")

@@ -62,6 +62,11 @@ def at_hits(query, recent):
     return ["@" + n for n in names[:POP_CAP]]
 
 
+def spin(key):
+    lo, hi = settings.LIMITS.get(key, (0, 100000))
+    return {"from_": lo, "to": hi, "increment": 0.1 if type(settings.DEFAULTS[key]) is float else 1}
+
+
 def draw_gear(canvas, px, colour):
     # eight teeth round a hub, drawn so no font has to carry a gear glyph
     c, pts = px / 2, []
@@ -415,8 +420,7 @@ class Options:
             if kind is str:
                 tk.Entry(row, width=24, **look).pack(side="right", padx=(8, 0))
             else:
-                tk.Spinbox(row, from_=0, to=100000, increment=1 if kind is int else 0.1, width=8, buttonbackground=INPUT,
-                           **look).pack(side="right", padx=(8, 0))
+                tk.Spinbox(row, width=8, buttonbackground=INPUT, **spin(key), **look).pack(side="right", padx=(8, 0))
             tk.Label(row, text=label, bg=WINDOW, fg=FG, font=self.font).pack(side="left")
         return f
 
