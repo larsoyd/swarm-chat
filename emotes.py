@@ -294,16 +294,21 @@ def truetype(path):
 
 
 def render_emoji(seq, height, font):
-    # the font's own cell keeps every emoji the same size, flags included
+    # fonts pad their glyph boxes differently, so fit the drawn pixels into a square cell
     from PIL import Image, ImageDraw
     face = truetype(font)
     box = face.getbbox(seq)
     im = Image.new("RGBA", (box[2], box[3]))
     ImageDraw.Draw(im).text((0, 0), seq, font=face, embedded_color=True)
-    if not im.getchannel("A").getbbox():
+    ink = im.getchannel("A").getbbox()
+    if not ink:
         raise ValueError(f"font draws nothing for {seq!r}")
-    im = im.crop(box)
-    return im.resize((max(1, round(im.width * height / im.height)), height), Image.LANCZOS)
+    im = im.crop(ink)
+    scale = height / max(im.size)
+    im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.LANCZOS)
+    cell = Image.new("RGBA", (height, height))
+    cell.paste(im, ((height - im.width) // 2, (height - im.height) // 2))
+    return cell
 
 
 def twemoji_url(seq):

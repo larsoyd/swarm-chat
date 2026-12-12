@@ -510,8 +510,7 @@ class TestEmotes(unittest.TestCase):
         self.assertIsNotNone(font, "no colour emoji font on this machine")
         for seq in ("\U0001F600", "\U0001F469\u200D\U0001F4BB", "\U0001F1F3\U0001F1F4", "1\uFE0F\u20E3"):
             im = self.em.render_emoji(seq, 28, font)
-            self.assertEqual((im.mode, im.height), ("RGBA", 28), seq)
-            self.assertLessEqual(im.width, 32, seq)
+            self.assertEqual((im.mode, im.size), ("RGBA", (28, 28)), seq)
             hsv = im.convert("RGB").convert("HSV").get_flattened_data()
             alpha = im.getchannel("A").get_flattened_data()
             vivid = sum(1 for (_, sat, val), a in zip(hsv, alpha) if a > 200 and sat > 120 and val > 120)
