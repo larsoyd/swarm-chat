@@ -1943,6 +1943,7 @@ class TestWindow(unittest.TestCase):
         self.assertNotIn((0x50, 0x50, 0x50), {px[x, max(ys) + 20] for x in range(im.width)}, "next row untouched")
         old = os.environ.get("DISPLAY")
         os.environ["DISPLAY"], os.environ["SWARM_EMOTE_CACHE"] = self.x.display, self.env["SWARM_EMOTE_CACHE"]
+        os.environ["SWARM_CONFIG"] = self.env["SWARM_CONFIG"]
         try:
             import argparse
             import chat
@@ -1952,6 +1953,7 @@ class TestWindow(unittest.TestCase):
             c.tk.destroy()
         finally:
             os.environ.pop("SWARM_EMOTE_CACHE")
+            os.environ.pop("SWARM_CONFIG")
             if old is None:
                 os.environ.pop("DISPLAY")
             else:
