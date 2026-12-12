@@ -75,7 +75,8 @@ def cmd_post(a):
     lib.post(a.room, a.sender, a.text, a.to, image=a.image)
     cut = len(" ".join(a.text.split())) - lib.MAX_TEXT
     if cut > 0:
-        print(f"[swarm] cut {cut} chars over the {lib.MAX_TEXT} char cap, split it into shorter posts", file=sys.stderr)
+        print(f"[swarm] posted cut at {lib.MAX_TEXT} chars, {cut} over. it is in the room, do not repost, "
+              "keep later posts shorter", file=sys.stderr)
 
 
 def cmd_claim(a):

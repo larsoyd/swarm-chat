@@ -222,7 +222,8 @@ class TestCli(RoomCase):
     def test_long_post_warns_the_poster(self):
         r = run("post", "--room", self.room, "--as", "ada", "  " + "y" * 437 + "\n\n", env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stderr, "[swarm] cut 37 chars over the 400 char cap, split it into shorter posts\n")
+        self.assertEqual(r.stderr, "[swarm] posted cut at 400 chars, 37 over. it is in the room, do not repost, "
+                                   "keep later posts shorter\n")
         msg = json.loads(Path(self.root, self.room, "chat.jsonl").read_text().splitlines()[0])
         self.assertEqual(msg["text"], "y" * 400 + " [cut 37 chars]")
 
