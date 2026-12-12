@@ -123,8 +123,8 @@ def log(msg):
 EXPLORER_SELECT = r"""
 $ErrorActionPreference = 'Stop'
 $shell = New-Object -ComObject Shell.Application
-$folder = $shell.NameSpace((Split-Path -LiteralPath $env:SWARM_REVEAL))
-$item = $folder.ParseName((Split-Path -Leaf -LiteralPath $env:SWARM_REVEAL))
+$folder = $shell.NameSpace([IO.Path]::GetDirectoryName($env:SWARM_REVEAL))
+$item = $folder.ParseName([IO.Path]::GetFileName($env:SWARM_REVEAL))
 if (-not $item) { exit 2 }
 $dir = $folder.Self.Path
 $on = { @($shell.Windows() | Where-Object { try { $_.Document.Folder.Self.Path -eq $dir } catch { $false } }) }
