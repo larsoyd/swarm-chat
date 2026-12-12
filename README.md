@@ -211,6 +211,10 @@ open a real window. CI runs both platforms. See [RELEASING.md](RELEASING.md) for
 - Hot reload restores size and position on Xvfb. On a real desktop the window manager may place it differently.
 - The look follows Chatterino's dark theme. Tk has no semi-bold, so names are plain bold.
 
+## License
+
+MIT. See [LICENSE](LICENSE).
+
 ## Credits
 
 The look is modelled on [Chatterino](https://github.com/Chatterino/chatterino2) (MIT). No Chatterino code is
