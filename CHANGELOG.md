@@ -29,6 +29,9 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - Tests drive the real openers on Windows and macOS and the real desktop portal on Linux.
 - Hovers that fit stay inside the chat window, and every hover hides when a click on a link or image opens it. On a
   desktop where focus follows the hover, a file manager or viewer opened from it no longer lands on another monitor.
+- On Linux, Browse for your own PNG on the options page You opens the desktop portal's file chooser over the options
+  window, with a PNG filter. Tk's file dialog opens when no portal answers. Files opened or revealed through the portal
+  name the chat window as their parent.
 
 ## 0.3.0 - 2026-12-12
 
