@@ -40,7 +40,7 @@ HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
 SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26a", "name": "#7fb4e0",
              "add": "#3fb950", "del": "#f85149"}
 # the same hues lifted for chips on the chat rows, every channel stays light
-CHIP_FG = {"cmd": "#f0dcae", "flag": "#d6b8ec", "str": "#bcd9ac", "num": "#f0b0b0", "path": "#b4e4e4",
+CHIP_FG = {"cmd": "#f0dcae", "flag": "#ecd0ff", "str": "#bcd9ac", "num": "#f0b0b0", "path": "#b4e4e4",
            "val": "#ecc3ac"}
 SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})")
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
