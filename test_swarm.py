@@ -1520,6 +1520,19 @@ class TestHover(unittest.TestCase):
     def test_bare_refs_find_both_ends_of_a_range(self):
         self.assertEqual(self.bare("runs 49ba09d..1b7c40a"), [("49ba09d", ("commit", "49ba09d")),
                                                              ("1b7c40a", ("commit", "1b7c40a"))])
+        self.assertEqual(self.bare("runs 49ba09d..def5678"), [("49ba09d", ("commit", "49ba09d")),
+                                                             ("def5678", ("commit", "def5678"))])
+        self.assertEqual(self.bare("abc1234..def5678"), [("abc1234", ("commit", "abc1234")),
+                                                        ("def5678", ("commit", "def5678"))])
+        self.assertEqual(self.bare("abc1234...def5678"), [("abc1234", ("commit", "abc1234")),
+                                                         ("def5678", ("commit", "def5678"))])
+
+    def test_bare_refs_keep_dotted_file_names_beside_ranges(self):
+        self.assertEqual(self.bare("setup.py a.b.json ../x.py notes.md:12"),
+                         [("setup.py", ("file", "setup.py", 0, 0)), ("a.b.json", ("file", "a.b.json", 0, 0)),
+                          ("../x.py", ("file", "../x.py", 0, 0)), ("notes.md:12", ("file", "notes.md", 12, 12))])
+        self.assertEqual(self.bare("see README.md... then"), [("README.md", ("file", "README.md", 0, 0))])
+        self.assertEqual(self.bare("chat.py.. then"), [("chat.py", ("file", "chat.py", 0, 0))])
 
     def test_bare_names_are_code_shaped(self):
         got = self.h.bare_names("run test_click_commit_opens, then wait_ready. call tokenize() and hover.lookup() "
