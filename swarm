@@ -10,6 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import hover  # noqa: E402
 import swarmlib as lib  # noqa: E402
 
 FROZEN = getattr(sys, "frozen", False)
@@ -23,6 +24,7 @@ def cmd_start(a):
     d = lib.root() / room
     d.mkdir(parents=True, exist_ok=True)
     (d / "chat.jsonl").touch()
+    hover.record(d, os.getcwd())
     if not a.no_window:
         secs = int(a.max_hours * 3600) + 120
         log = open(d / "window.log", "ab")
