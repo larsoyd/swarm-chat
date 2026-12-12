@@ -1369,6 +1369,92 @@ class TestBadgeChoiceDialog(unittest.TestCase):
                          [list(emotes.BADGES)[1], "clanker-" + emotes.CLANKERS[1]])
 
 
+OPTIONS_LAYOUT = """\
+import json, sys, tkinter as tk, types
+import chat, settings
+# labels far wider than the screen still have to wrap inside it
+for key, default in (("zz_note", ""), ("zz_flag", True)):
+    settings.SPEC[key] = (default, "Zebra", "a label that goes on and on " * 12)
+    settings.DEFAULTS[key] = default
+size = int(sys.argv[1])
+root = tk.Tk()
+side = round(18 * size / chat.BASE_PT)
+badges = {}
+badge = lambda name: badges.setdefault(name, tk.PhotoImage(width=side, height=side))
+fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(), emotes=types.SimpleNamespace(badge=badge),
+                             size=size)
+dialog = chat.Options(fake)
+win = dialog.win
+CONTROLS = ("Entry", "Spinbox", "Menubutton", "Button")
+box = lambda w: [w.winfo_rootx() - win.winfo_rootx(), w.winfo_rooty() - win.winfo_rooty(), w.winfo_width(),
+                 w.winfo_height()]
+out = {"pages": {}}
+for page, keys in settings.pages().items():
+    dialog.show(page)
+    for _ in range(3):
+        root.update()
+    f = dialog.frames[page]
+    widgets = [w for w in f.winfo_children() if w.winfo_class() != "Frame"]
+    widgets += [c for r in f.winfo_children() if r.winfo_class() == "Frame" for c in r.winfo_children()]
+    rows = [r for r in f.winfo_children() if r.winfo_class() == "Frame"]
+    labels = [w for w in f.winfo_children() if w.winfo_class() == "Label"][1:]
+    out["pages"][page] = {
+        "win": [win.winfo_width(), win.winfo_height(), win.winfo_reqwidth(), win.winfo_reqheight()],
+        "screen": [win.winfo_screenwidth(), win.winfo_screenheight()],
+        "widgets": [{"class": w.winfo_class(), "text": str(w.cget("text")) if w.winfo_class() != "Entry" else "",
+                     "box": box(w), "req": [w.winfo_reqwidth(), w.winfo_reqheight()]} for w in widgets],
+        "columns": [box(r)[0::2] for r in rows], "label_x": [box(w)[0] for w in labels],
+        "label_right": max([box(w)[0] + w.winfo_width() for w in labels], default=0),
+        "control_x": min([box(r)[0] for r in rows], default=10 ** 6)}
+    for key in keys:
+        if key in chat.BADGE_CHOICES:
+            mb = [w for w in widgets if w.winfo_class() == "Menubutton"][list(chat.BADGE_CHOICES).index(key)]
+            need = max(dialog.font.measure(v) for v in settings.CHOICES[key]) + side
+            out.setdefault("dropdowns", {})[key] = [mb.winfo_reqwidth(), mb.winfo_width(), need]
+print(json.dumps(out))
+"""
+
+
+class TestOptionsLayout(unittest.TestCase):
+    def layout(self, size):
+        root = tempfile.mkdtemp(prefix="swarm-options-layout-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        with Xvfb() as x:
+            r = subprocess.run([sys.executable, "-c", OPTIONS_LAYOUT, str(size)], capture_output=True, text=True,
+                               timeout=30, cwd=HERE, env=gui_env(root, x.display))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout.splitlines()[-1])
+
+    def check(self, size):
+        got = self.layout(size)
+        sizes = {tuple(p["win"][:2]) for p in got["pages"].values()}
+        self.assertEqual(len(sizes), 1, f"one window size for every page {sizes}")
+        for page, p in got["pages"].items():
+            width, height, req_w, req_h = p["win"]
+            self.assertEqual((width, height), (req_w, req_h), f"{page} window sized to its content")
+            self.assertGreaterEqual((width, height), (320, 240), f"{page} window has a sane minimum")
+            self.assertLessEqual(width, p["screen"][0], f"size={size} {page} window fits on the screen")
+            self.assertLessEqual(height, p["screen"][1], f"size={size} {page} window fits on the screen")
+            for w in p["widgets"]:
+                x, y, ww, wh = w["box"]
+                where = f"size={size} page={page} {w['class']} {w['text']!r} box={w['box']} req={w['req']} win={width}x{height}"
+                self.assertGreaterEqual(min(x, y), 0, where)
+                self.assertLessEqual(x + ww, width, where)
+                self.assertLessEqual(y + wh, height, where)
+                self.assertLessEqual(w["req"][0], ww, f"clipped {where}")
+            self.assertLessEqual(len({tuple(c) for c in p["columns"]}), 1, f"{page} controls share one column {p['columns']}")
+            self.assertLessEqual(len(set(p["label_x"])), 1, f"{page} labels share one column {p['label_x']}")
+            self.assertLessEqual(p["label_right"], p["control_x"], f"{page} labels stay left of the controls")
+        for key, (req, actual, need) in got["dropdowns"].items():
+            self.assertGreaterEqual(min(req, actual), need, f"size={size} {key} fits its longest choice and badge")
+
+    def test_every_row_fits_at_the_default_font(self):
+        self.check(11)
+
+    def test_every_row_fits_at_a_zoomed_font(self):
+        self.check(28)
+
+
 # keep short hashes reproducible so they contain both letters and digits
 COMMIT_ENV = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
 
@@ -2784,14 +2870,16 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: window_ids(self.x.display, "swarm options"), 5, "options window")
         return window_ids(self.x.display, "swarm options")[0]
 
-    def click(self, wid, x, y):
-        xenv = dict(os.environ, DISPLAY=self.x.display)
+    def size(self, wid):
         geo = subprocess.run(["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True,
-                             env=xenv, timeout=10).stdout
+                             env=dict(os.environ, DISPLAY=self.x.display), timeout=10).stdout
         g = dict(line.split("=") for line in geo.split())
-        w, h = int(g["WIDTH"]), int(g["HEIGHT"])
-        subprocess.run(["xdotool", "mousemove", "--window", wid, str(x % w), str(y % h), "click", "1"], env=xenv,
-                       timeout=10)
+        return int(g["WIDTH"]), int(g["HEIGHT"])
+
+    def click(self, wid, x, y):
+        w, h = self.size(wid)
+        subprocess.run(["xdotool", "mousemove", "--window", wid, str(x % w), str(y % h), "click", "1"],
+                       env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
         time.sleep(0.3)
 
     def window_shot(self, wid, name):
@@ -2829,7 +2917,7 @@ class TestWindow(unittest.TestCase):
         opts = self.options_window()
         time.sleep(0.5)
         im = self.window_shot(opts, "swarm-options-images.png")
-        self.assertEqual(im.size, (640, 420), "shot cropped to the dialog")
+        self.assertEqual(im.size, self.size(opts), "shot cropped to the dialog")
         buttons = self.runs(im, im.height - 13, (0x24, 0x24, 0x24))
         self.assertEqual(len(buttons), 4, buttons)
         self.assertEqual(len(set(buttons[1:])), 1, f"OK, Cancel and Apply share a width {buttons}")

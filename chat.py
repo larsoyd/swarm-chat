@@ -433,9 +433,6 @@ class Options:
         # a pinned main window would otherwise cover the dialog
         win.transient(chat.tk)
         win.attributes("-topmost", chat.pin.get())
-        win.geometry("640x420")
-        win.columnconfigure(1, weight=1)
-        win.rowconfigure(0, weight=1)
         self.font, self.head = tkfont.Font(family=FAMILY, size=11), tkfont.Font(family=FAMILY, size=13, weight="bold")
         self.list = tk.Listbox(win, bg=ROW, fg=FG, font=self.font, relief="flat", highlightthickness=0, width=14,
                                activestyle="none", exportselection=False, selectbackground=PICKED,
@@ -447,6 +444,10 @@ class Options:
         for page, keys in self.pages.items():
             self.list.insert("end", "  " + page)
             self.frames[page] = self.page(page, keys)
+        # the dialog takes the size of its largest page, so switching pages never clips or jumps
+        win.update_idletasks()
+        win.columnconfigure(1, weight=1, minsize=max(f.winfo_reqwidth() for f in self.frames.values()) + 32)
+        win.rowconfigure(0, weight=1, minsize=max(f.winfo_reqheight() for f in self.frames.values()) + 16)
         bar = tk.Frame(win, bg=WINDOW)
         bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
         for text, fn, side, width in (("Apply", self.apply, "right", 8), ("Cancel", self.cancel, "right", 8),
@@ -459,34 +460,42 @@ class Options:
         win.protocol("WM_DELETE_WINDOW", self.cancel)
         self.list.selection_set(0)
         self.show(next(iter(self.pages)))
+        win.update_idletasks()
+        win.minsize(win.winfo_reqwidth(), win.winfo_reqheight())
         win.after(100, self.list.focus_force)
 
     def page(self, name, keys):
         f = tk.Frame(self.win, bg=WINDOW)
-        tk.Label(f, text=name, bg=WINDOW, fg=FG, font=self.head).pack(anchor="w", pady=(0, 8))
-        for key in keys:
+        f.columnconfigure(1, weight=1)
+        tk.Label(f, text=name, bg=WINDOW, fg=FG, font=self.head).grid(row=0, column=0, columnspan=2, sticky="w",
+                                                                      pady=(0, 8))
+        # long labels wrap instead of pushing the controls out of the dialog
+        wrap = self.font.measure("0") * 28
+        for n, key in enumerate(keys, 1):
             label, var, kind = settings.SPEC[key][2], self.vars[key], type(settings.DEFAULTS[key])
             if kind is bool:
                 box = tk.Checkbutton(f, text=label, variable=var, bg=WINDOW, fg=FG, font=self.font, selectcolor=INPUT,
                                      activebackground=WINDOW, activeforeground=FG, highlightthickness=1,
-                                     highlightbackground=WINDOW, highlightcolor=ACCENT)
-                box.pack(anchor="w", pady=2)
+                                     highlightbackground=WINDOW, highlightcolor=ACCENT, wraplength=2 * wrap,
+                                     justify="left")
+                box.grid(row=n, column=0, columnspan=2, sticky="w", pady=2)
                 # tk lets Return toggle a focused checkbutton, here it only means OK
                 box.bind("<Return>", lambda _e: self.ok() or "break")
                 continue
+            tk.Label(f, text=label, bg=WINDOW, fg=FG, font=self.font, wraplength=wrap, justify="left").grid(
+                row=n, column=0, sticky="w", pady=2)
             row = tk.Frame(f, bg=WINDOW)
-            row.pack(anchor="w", fill="x", pady=2)
+            row.grid(row=n, column=1, sticky="ew", padx=(12, 0), pady=2)
             look = {"textvariable": var, "bg": INPUT, "fg": FG, "insertbackground": FG, "font": self.font,
                     "relief": "flat", "highlightthickness": 1, "highlightbackground": BORDER, "highlightcolor": ACCENT}
             if key in settings.CHOICES:
-                self.choice(row, key, var).pack(side="right", padx=(8, 0))
+                self.choice(row, key, var).pack(fill="x")
             elif kind is str:
                 if key in PICK_FILES:
                     self.browse(row, key, var).pack(side="right", padx=(4, 0))
-                tk.Entry(row, width=24, **look).pack(side="right", padx=(8, 0))
+                tk.Entry(row, width=24, **look).pack(side="left", fill="x", expand=True)
             else:
-                tk.Spinbox(row, width=8, buttonbackground=INPUT, **spin(key), **look).pack(side="right", padx=(8, 0))
-            tk.Label(row, text=label, bg=WINDOW, fg=FG, font=self.font).pack(side="left")
+                tk.Spinbox(row, width=8, buttonbackground=INPUT, **spin(key), **look).pack(fill="x")
         return f
 
     def choice(self, row, key, var):
@@ -509,13 +518,17 @@ class Options:
                          highlightbackground=BORDER, borderwidth=0)
 
     def pictures(self, box, key, var):
-        # badge choices show the badge they pick, none and failed badges show only their name
+        # badge choices show the badge they pick, none and failed badges show a blank of the same width
         photos = {v: self.chat.emotes.badge(BADGE_CHOICES[key].format(v)) for v in settings.CHOICES[key] if v != "none"}
         # a badge wide spacer keeps the labels of rows without one in line
         box.blank = tk.PhotoImage(width=round(18 * self.chat.size / BASE_PT), height=1)
+        # with an image tk reads width as pixels, so leave room for the longest name and its badge
+        box.configure(width=max(self.font.measure(v) for v in settings.CHOICES[key]) + box.blank.width() +
+                      box.winfo_pixels(box["padx"]))
         for i, v in enumerate(settings.CHOICES[key]):
             box["menu"].entryconfigure(i, image=photos.get(v) or box.blank, compound="left")
-        show = lambda *_: box.configure(image=photos.get(var.get()) or "", compound="left")
+        # the button always carries an image, without one tk would read the width as characters
+        show = lambda *_: box.configure(image=photos.get(var.get()) or box.blank, compound="left")
         var.trace_add("write", show)
         show()
 
