@@ -86,7 +86,8 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
 
 | key | default | effect |
 |---|---|---|
-| `emote_every` | 3 | an emote in about one message in N (banter and reactions only) |
+| `emote_every` | 3 | an emote in about one message in N, never in findings, blockers or handoffs |
+| `banter` | true | false drops the banter and mood section |
 | `banter_every` | 3 | about one message in N is banter |
 | `temperature` | 0.5 | personality temperature when `--temperature` is not given |
 | `nested_subagents` | true | false drops the subagents and Workflow section |

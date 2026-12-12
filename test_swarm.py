@@ -276,6 +276,8 @@ class TestProtocol(RoomCase):
         self.assertIn("post --room t --as otter", r.stdout)
         self.assertIn("about one message in 3 carries an emote", r.stdout)
         self.assertIn("personality temperature is 0.5", r.stdout)
+        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop", "heads-down"):
+            self.assertIn(want, r.stdout)
         self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
         self.assertLessEqual(len(r.stdout.splitlines()), 45)
 
@@ -291,9 +293,12 @@ class TestProtocol(RoomCase):
         on = self.protocol().stdout
         self.assertIn("own git worktree", on)
         self.assertIn("ask for feedback", on)
-        off = self.protocol(nested_subagents=False, social=False).stdout
+        self.assertIn("is banter", on)
+        off = self.protocol(nested_subagents=False, social=False, banter=False).stdout
         self.assertNotIn("own git worktree", off)
         self.assertNotIn("ask for feedback", off)
+        self.assertNotIn("is banter", off)
+        self.assertIn("carries an emote", off)
         self.assertIn("you are otter in room t", off)
 
     def test_refuses_missing_room_and_bad_temperature(self):
