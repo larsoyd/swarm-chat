@@ -1529,6 +1529,8 @@ class TestHover(unittest.TestCase):
         self.assertEqual(self.bare("setup.py a.b.json ../x.py notes.md:12"),
                          [("setup.py", ("file", "setup.py", 0, 0)), ("a.b.json", ("file", "a.b.json", 0, 0)),
                           ("../x.py", ("file", "../x.py", 0, 0)), ("notes.md:12", ("file", "notes.md", 12, 12))])
+        self.assertEqual(self.bare("see README.md... then"), [("README.md", ("file", "README.md", 0, 0))])
+        self.assertEqual(self.bare("chat.py.. then"), [("chat.py", ("file", "chat.py", 0, 0))])
 
     def test_bare_names_are_code_shaped(self):
         got = self.h.bare_names("run test_click_commit_opens, then wait_ready. call tokenize() and hover.lookup() "
