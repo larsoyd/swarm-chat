@@ -130,6 +130,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON }}
+      - name: Install Qt Installer Framework runtime libraries
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libx11-xcb1 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-sync1 libxcb-xfixes0 libxcb-shape0 libxcb-cursor0
       - name: Build with Qt Installer Framework 4.11.1
         timeout-minutes: 10
         shell: bash

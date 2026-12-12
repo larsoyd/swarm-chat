@@ -94,5 +94,6 @@ def exercise(artifact, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifact", type=Path)
-    with tempfile.TemporaryDirectory() as directory:
-        exercise(parser.parse_args().artifact.resolve(), Path(directory))
+    # Qt rejects the tilde in Windows short paths
+    with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as directory:
+        exercise(parser.parse_args().artifact.resolve(), Path(directory).resolve())
