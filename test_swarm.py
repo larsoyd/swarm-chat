@@ -549,7 +549,7 @@ class TestRealOpen(unittest.TestCase):
         from PIL import Image
         Image.new("RGB", (64, 48), (200, 40, 40)).save(self.png, "PNG")
         self.chat = types.SimpleNamespace()
-        self.chat.open = lambda path: chat.Chat.open(self.chat, path)
+        self.chat.open = lambda path, **kw: chat.Chat.open(self.chat, path, **kw)
         self.reveal = self.clicked
 
     def clicked(self, path):
