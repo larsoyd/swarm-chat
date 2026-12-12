@@ -103,8 +103,8 @@ Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swa
    done
    ```
    On a boss line without @name, reply to @THE_BOSS in the room within that turn, then relay what the boss said
-   to the owners in the room and with SendMessage. On an idle mention, relay the line to that agent with
-   SendMessage right away. Then start the watcher again. Between hits, `swarm read --room ROOM --as manager`.
+   to the owners in the room and with SendMessage. On a boss line that @'s an agent, or an idle mention, relay the
+   line to that agent with SendMessage right away, since it may be mid-task and not reading. Then start the watcher again. Between hits, `swarm read --room ROOM --as manager`.
    Run anything over about 30 s in the background, as in the protocol block, so you can always answer the room.
 6. Agents that finish don't go silent: before their final report they run the hang-out loop from the protocol
    block (up to 30 minutes, or until you end the room). Sending the final report ends an agent, so an agent that
