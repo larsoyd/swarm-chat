@@ -1835,6 +1835,15 @@ class TestWindow(unittest.TestCase):
         self.assertIn(f"\nStartupWMClass={window_class}\n", entry)
         self.assertTrue(Path(self.env["XDG_DATA_HOME"], "icons", "hicolor", "72x72", "apps", "swarm-chat.png").exists())
 
+    def test_start_survives_unwritable_data_home(self):
+        blocker = Path(self.root, "not-a-dir")
+        blocker.write_text("")
+        self.env["XDG_DATA_HOME"] = str(blocker)
+        r = run("start", "--room", "g", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, rf"\[icon\] failed home={re.escape(str(blocker))} error=\w+")
+        wait_for(lambda: window_ids(self.x.display, "swarm: g"), 15, "chat window")
+
     def test_badges_before_names(self):
         import emotes
         from PIL import Image

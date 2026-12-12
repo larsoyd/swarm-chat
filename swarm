@@ -47,7 +47,10 @@ def cmd_start(a):
     if not a.no_window:
         if not (lib.WINDOWS or lib.MACOS):
             home = lib.data_home()
-            print(f"[icon] desktop entry home={home} written={lib.install_desktop(home, SELF_PATH)}")
+            try:
+                print(f"[icon] desktop entry home={home} written={lib.install_desktop(home, SELF_PATH)}")
+            except OSError as e:
+                print(f"[icon] failed home={home} error={type(e).__name__} {e}")
         secs = int(a.max_hours * 3600) + 120
         path = d / "window.log"
         with path.open("ab") as log:
