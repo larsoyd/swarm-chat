@@ -128,7 +128,9 @@ the background thread continues with the next lookup.
 - Clicking a file name or definition selects its file in the file manager (`click_files`). On Linux this is the
   desktop portal's OpenURI.OpenDirectory, which shows the file in the file manager. When that call fails it
   falls back to the FileManager1 D-Bus call through `gdbus`, then to opening the folder. Local files and folders
-  open through OpenURI.OpenFile, links still go to `xdg-open`. On Windows it is `explorer /select`.
+  open through OpenURI.OpenFile, links still go to `xdg-open`. On Windows a short PowerShell script opens an
+  Explorer window on the folder, or reuses one already there, and selects the file once the window lists it. A
+  missing file opens the folder instead, and a selection that does not hold within 8 seconds leaves the folder open.
   On macOS, `open -R` selects the file in Finder.
 - Clicking a commit opens its GitHub page when `origin` is on GitHub and an `origin/` branch holds the commit
   (`click_commits`). Otherwise the window writes `commit-SHORT.patch` (the `git show` stat and patch, up to 400
