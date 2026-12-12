@@ -1058,6 +1058,21 @@ class TestSettings(unittest.TestCase):
             self.assertIsNone(settings.coerce("image_hover_max", bad), bad)
         self.assertIsNone(settings.coerce("zz_ratio", "half"))
 
+    def test_choice_keeps_only_listed_values(self):
+        import settings
+        settings.SPEC["zz_size"] = ("small", "Zebra", "A size")
+        settings.DEFAULTS["zz_size"] = "small"
+        settings.CHOICES["zz_size"] = ("small", "large")
+        self.addCleanup(lambda: [d.pop("zz_size") for d in (settings.SPEC, settings.DEFAULTS, settings.CHOICES)])
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"zz_size": "large"}))
+        self.assertEqual(settings.load(self.path)["zz_size"], "large")
+        for bad in ("huge", "Large", " large", 3):
+            self.assertEqual(settings.valid("zz_size", bad), "small", bad)
+        self.assertEqual(settings.coerce("zz_size", "large"), "large")
+        self.assertEqual(settings.coerce("zz_size", "huge"), "small")
+        self.assertTrue(all(settings.DEFAULTS[k] in v for k, v in settings.CHOICES.items() if k != "zz_size"))
+
 
 class TestAtHits(unittest.TestCase):
     # agents come most recent speaker first
@@ -1089,6 +1104,41 @@ class TestSpin(unittest.TestCase):
         self.assertEqual(chat.spin("temperature"), {"from_": 0.0, "to": 1.0, "increment": 0.1})
         self.assertEqual(chat.spin("emote_every"), {"from_": 1, "to": 20, "increment": 1})
         self.assertEqual(chat.spin("max_subagents"), {"from_": 1, "to": 8, "increment": 1})
+
+
+CHOICE_DIALOG = """\
+import json, sys, tkinter as tk, types
+import chat, settings
+settings.SPEC["zz_size"] = ("small", "Zebra", "A size")
+settings.DEFAULTS["zz_size"] = "small"
+settings.CHOICES["zz_size"] = ("small", "large", "huge")
+root = tk.Tk()
+dialog = chat.Options(types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load()))
+row = [w for w in dialog.frames["Zebra"].winfo_children() if isinstance(w, tk.Frame)][-1]
+box = [w for w in row.winfo_children() if w.winfo_class() == "Menubutton"][0]
+menu = root.nametowidget(box["menu"])
+picks = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
+menu.invoke(picks.index("large"))
+dialog.apply()
+look = {k: str(box.cget(k)) for k in ("text", "bg", "relief")}
+print(json.dumps({"picks": picks, "menu_bg": str(menu["bg"]), **look,
+                  "saved": json.loads(settings.path().read_text())["zz_size"]}))
+"""
+
+
+class TestChoiceDialog(unittest.TestCase):
+    def test_choice_setting_is_a_dropdown(self):
+        root = tempfile.mkdtemp(prefix="swarm-choice-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        with Xvfb() as x:
+            r = subprocess.run([sys.executable, "-c", CHOICE_DIALOG], capture_output=True, text=True, timeout=30,
+                               cwd=HERE, env=gui_env(root, x.display))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        import chat
+        got = json.loads(r.stdout.splitlines()[-1])
+        self.assertEqual(got["picks"], ["small", "large", "huge"])
+        self.assertEqual((got["text"], got["saved"]), ("large", "large"))
+        self.assertEqual((got["bg"], got["menu_bg"], got["relief"]), (chat.INPUT, chat.INPUT, "flat"))
 
 
 # keep short hashes reproducible so they contain both letters and digits

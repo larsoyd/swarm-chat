@@ -31,6 +31,8 @@ DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every": (1, 20), "temperature": (0.0, 1.0),
           "max_subagents": (1, 8), "bare_names": (0, 20), "chat_delay_min_ms": (0, 5000),
           "chat_delay_max_ms": (0, 10000)}
+# key: allowed values, the options dialog shows these as a dropdown
+CHOICES = {}
 log = logging.getLogger("swarm.cfg")
 
 
@@ -61,7 +63,7 @@ def valid(key, value):
     kind = type(DEFAULTS[key])
     if kind is float and type(value) is int:
         value = float(value)
-    if type(value) is not kind:
+    if type(value) is not kind or value not in CHOICES.get(key, (value,)):
         return DEFAULTS[key]
     lo, hi = LIMITS.get(key, (value, value))
     return min(max(value, lo), hi) if kind is not bool else value
