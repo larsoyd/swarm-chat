@@ -508,9 +508,9 @@ class TestEmotes(unittest.TestCase):
     def test_emoji_renders_in_colour_from_the_system_font(self):
         font = self.em.emoji_font()
         self.assertIsNotNone(font, "no colour emoji font on this machine")
-        # segoe ui emoji has no flags
-        flag = () if swarmlib.WINDOWS else ("\U0001F1F3\U0001F1F4",)
-        for seq in ("\U0001F600", "\U0001F469\u200D\U0001F4BB", "1\uFE0F\u20E3", *flag):
+        # segoe ui emoji draws flags and keycaps without colour
+        more = () if swarmlib.WINDOWS else ("\U0001F1F3\U0001F1F4", "1\uFE0F\u20E3")
+        for seq in ("\U0001F600", "\U0001F469\u200D\U0001F4BB", *more):
             im = self.em.render_emoji(seq, 28, font)
             self.assertEqual((im.mode, im.size), ("RGBA", (28, 28)), seq)
             hsv = im.convert("RGB").convert("HSV").get_flattened_data()
@@ -2733,8 +2733,8 @@ class TestWindow(unittest.TestCase):
         rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
         self.assertTrue(all(min(rgb(c)) > 170 for c in chat.CHIP_FG.values()), "chip colours count as light text")
         # counted right of the badge, its teal edge can match a chip colour
-        count = lambda b, kind: sum(near(px[x, y], chat.CHIP_FG.get(kind, chat.CODE)) for x in range(100, 700)
-                                    for y in range(b[0], b[1]))
+        count = lambda b, kind, tol=12: sum(near(px[x, y], chat.CHIP_FG.get(kind, chat.CODE), tol)
+                                            for x in range(100, 700) for y in range(b[0], b[1]))
         self.assertGreater(count(bands[0], "plain"), 5, "plain chip words in the code colour")
         self.assertEqual({px[x, bands[0][0] + 1] for x in range(150, 700)}, {px[5, bands[0][0] + 1]},
                          "no block behind a command chip")
@@ -2742,7 +2742,9 @@ class TestWindow(unittest.TestCase):
             self.assertGreater(count(b, "flag"), 5, f"flag colour in row {b}")
             self.assertGreater(count(b, "cmd"), 5, f"command colour in row {b}")
         self.assertGreater(count(bands[0], "str"), 5, "quoted string colour")
-        self.assertEqual([count(bands[2], k) for k in ("cmd", "flag", "path")], [0, 0, 0], "ident and file ref plain")
+        # exact here, the name colour can sit near a chip colour
+        self.assertEqual([count(bands[2], k, 0) for k in ("cmd", "flag", "path")], [0, 0, 0],
+                         "ident and file ref plain")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_code_chip_sits_inside_the_text_line(self):
