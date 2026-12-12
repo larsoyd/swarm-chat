@@ -380,9 +380,9 @@ class Options:
             self.frames[page] = self.page(page, keys)
         bar = tk.Frame(win, bg=WINDOW)
         bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
-        for text, fn, side in (("Apply", self.apply, "right"), ("Cancel", self.cancel, "right"),
-                               ("OK", self.ok, "right"), ("Reset to defaults", self.reset, "left")):
-            tk.Button(bar, text=text, command=fn, bg=INPUT, fg=FG, font=self.font, relief="flat", width=len(text) + 2,
+        for text, fn, side, width in (("Apply", self.apply, "right", 8), ("Cancel", self.cancel, "right", 8),
+                                      ("OK", self.ok, "right", 8), ("Reset to defaults", self.reset, "left", 18)):
+            tk.Button(bar, text=text, command=fn, bg=INPUT, fg=FG, font=self.font, relief="flat", width=width,
                       activebackground=PICKED, activeforeground=FG, highlightthickness=0).pack(side=side, padx=(6, 0))
         self.list.bind("<<ListboxSelect>>", lambda _e: self.show(list(self.pages)[self.list.curselection()[0]]))
         win.bind("<Escape>", lambda _e: self.cancel())
