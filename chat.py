@@ -1141,22 +1141,28 @@ class Chat:
 
     def reveal(self, path):
         # the file manager selects the file, its folder opens when that fails
-        env = None
         if lib.WINDOWS:
-            argv, env = ["powershell", "-NoProfile", "-NonInteractive", "-Command", EXPLORER_SELECT], \
-                dict(os.environ, SWARM_REVEAL=str(path))
+            argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", EXPLORER_SELECT]
         elif lib.MACOS:
             argv = ["open", "-R", str(path)]
         else:
             fm = "org.freedesktop.FileManager1"
             argv = ["gdbus", "call", "--session", "--dest", fm, "--object-path", "/org/freedesktop/FileManager1",
                     "--method", fm + ".ShowItems", f"['{path.as_uri()}']", ""]
+        err = ""
         try:
-            code = lib.spawn([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], 15, env=env, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL).wait(15)
+            if lib.WINDOWS:
+                # started detached, powershell exited 0 without running the script
+                r = subprocess.run(argv, env=dict(os.environ, SWARM_REVEAL=str(path)), stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=15,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+                code, err = r.returncode, " ".join(r.stderr.split())[-200:]
+            else:
+                code = lib.spawn([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], 10, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL).wait(15)
         except (OSError, subprocess.TimeoutExpired) as e:
             code = type(e).__name__
-        log(f"open kind=file path={path} with={argv[0]} code={code}")
+        log(f"open kind=file path={path} with={argv[0]} code={code}" + (f" err={err!r}" if err else ""))
         if code:
             self.open(str(path.parent))
 
