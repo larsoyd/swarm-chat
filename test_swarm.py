@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import ast
+import contextlib
 import io
 import json
 import os
@@ -482,7 +483,10 @@ XML = '''<node>
 def call(conn, sender, path, iface, method, args, invocation):
     with open(sys.argv[1], "a") as f:
         f.write(method + " " + " ".join(next(a for a in args.unpack() if isinstance(a, list))) + "\\n")
-    invocation.return_value(GLib.Variant("(ua{sv})", (2, {})) if method == "ChooseApplication" else None)
+    if method != "ChooseApplication":
+        return invocation.return_value(None)
+    cancel = "cancel" in args.unpack()[4]["filename"]
+    invocation.return_value(GLib.Variant("(ua{sv})", (1, {}) if cancel else (0, {"choice": GLib.Variant("s", "fake-two")})))
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 node = Gio.DBusNodeInfo.new_for_xml(XML)
 bus.register_object("/org/freedesktop/FileManager1", node.interfaces[0], call)
@@ -515,9 +519,9 @@ class TestPortal(unittest.TestCase):
         record = f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {self.opened}\n"
         self.script("bin/record", record)
         self.script("bin/xdg-open", record.replace("$*", "xdg-open $*"))
-        for app in ("fake-open", "fake-two"):
+        for app, tag in (("fake-open", ""), ("fake-two", "two ")):
             (self.root / f"data/applications/{app}.desktop").write_text(
-                f"[Desktop Entry]\nType=Application\nName={app}\nExec={self.root}/bin/record %f\n")
+                f"[Desktop Entry]\nType=Application\nName={app}\nExec={self.root}/bin/record {tag}%f\n")
         # one app for pictures and folders, two for text so the portal asks its chooser
         (self.root / "config/mimeapps.list").write_text(
             "[Default Applications]\nimage/png=fake-open.desktop\ninode/directory=fake-open.desktop\n"
@@ -543,8 +547,13 @@ class TestPortal(unittest.TestCase):
 
     def bus(self, portal=True, file_manager=True):
         svc = self.root / "svc"
+        self.status = self.root / "portal.status"
         if portal:
-            (svc / "portal.service").write_text(f"[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec={PORTAL_BIN} --verbose\n")
+            # a wrapper keeps the activated portal's pid and exit status
+            self.script("portal.sh", f"#!/bin/sh\nulimit -c 0\n{PORTAL_BIN} --verbose &\necho $! > {self.root}/portal.pid\n"
+                                     f"wait $!\necho $? > {self.status}\n")
+            (svc / "portal.service").write_text(f"[D-BUS Service]\nName=org.freedesktop.portal.Desktop\n"
+                                                f"Exec={self.root}/portal.sh\n")
         names = ["org.freedesktop.impl.portal.desktop.fake"] + ["org.freedesktop.FileManager1"] * file_manager
         for name in names:
             (svc / f"{name}.service").write_text(f"[D-BUS Service]\nName={name}\n"
@@ -556,17 +565,35 @@ class TestPortal(unittest.TestCase):
                         "</policy></busconfig>")
         self.buslog = self.root / "bus.log"
         with open(self.buslog, "w") as err:
-            daemon = subprocess.Popen(["timeout", "60", "dbus-daemon", "--nofork", f"--config-file={conf}",
+            daemon = subprocess.Popen(["timeout", "--foreground", "60", "dbus-daemon", "--nofork", f"--config-file={conf}",
                                        "--print-address=1"], stdout=subprocess.PIPE, stderr=err, text=True,
                                       env=self.env, start_new_session=True)
-        self.addCleanup(daemon.wait, 10)
-        self.addCleanup(os.killpg, daemon.pid, signal.SIGTERM)
+        self.addCleanup(self.stop, daemon, portal)
         ready, _, _ = select.select([daemon.stdout], [], [], 10)
         self.assertTrue(ready, "dbus-daemon printed no address in 10s")
         address = daemon.stdout.readline().strip()
         env = unittest.mock.patch.dict(os.environ, self.env | {"DBUS_SESSION_BUS_ADDRESS": address}, clear=True)
         env.start()
         self.addCleanup(env.stop)
+
+    def stop(self, daemon, portal):
+        # the portal must outlive every call and leave on its own once the bus goes
+        daemon.terminate()
+        daemon.wait(10)
+        daemon.stdout.close()
+        try:
+            if portal:
+                wait_for(self.status.exists, 10, "portal exit status")
+                # glib raises SIGTERM in the portal itself when its bus closes, an abort would read 134
+                self.assertEqual(self.status.read_text().strip(), "143", self.buslog.read_text()[-3000:])
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(daemon.pid, signal.SIGTERM)
+
+    def portal_alive(self):
+        pid = int((self.root / "portal.pid").read_text())
+        self.assertTrue(Path(f"/proc/{pid}").exists(), f"portal pid={pid} gone: {self.buslog.read_text()[-3000:]}")
+        self.assertEqual(self.owned("org.freedesktop.portal.Desktop"), "(true,)")
 
     def owned(self, name):
         out = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
@@ -592,9 +619,10 @@ class TestPortal(unittest.TestCase):
         window.reveal(self.png)
         wait_for(lambda: self.lines(self.shown), 10, "ShowItems")
         self.assertEqual(self.lines(self.shown), [f"ShowItems {self.png.as_uri()}"])
-        self.assertIn(f"[chat] portal method=OpenDirectory path={self.png} response=0", self.log.getvalue())
+        self.assertIn(f"[chat] open kind=portal method=OpenDirectory path={self.png} code=0\n", self.log.getvalue())
         time.sleep(1)
         self.assertEqual(self.lines(self.opened), [], "nothing else opens")
+        self.portal_alive()
 
     def test_reveal_without_a_file_manager_opens_the_folder_through_the_portal(self):
         self.bus(file_manager=False)
@@ -603,8 +631,9 @@ class TestPortal(unittest.TestCase):
         wait_for(lambda: self.lines(self.opened), 10, "folder opened")
         time.sleep(1)
         self.assertEqual(self.lines(self.opened), [str(self.folder)])
-        self.assertIn(f"[chat] portal method=OpenDirectory path={self.png} response=0", self.log.getvalue())
+        self.assertIn(f"[chat] open kind=portal method=OpenDirectory path={self.png} code=0\n", self.log.getvalue())
         self.assertIn("No org.freedesktop.FileManager1 available", self.buslog.read_text())
+        self.portal_alive()
 
     def test_open_hands_pictures_and_folders_to_the_default_app(self):
         self.bus()
@@ -617,18 +646,30 @@ class TestPortal(unittest.TestCase):
         self.assertEqual(self.lines(self.opened), [str(self.png), str(self.folder)])
         self.assertEqual(self.lines(self.shown), [])
         for path in (self.png, self.folder):
-            self.assertIn(f"[chat] portal method=OpenFile path={path} response=0", self.log.getvalue())
+            self.assertIn(f"[chat] open kind=portal method=OpenFile path={path} code=0\n", self.log.getvalue())
+        window.open("https://example.com/a")
+        wait_for(lambda: len(self.lines(self.opened)) == 3, 10, "link opened")
+        self.assertEqual(self.lines(self.opened)[2:], ["xdg-open https://example.com/a"], "links skip the portal")
+        self.assertNotIn("kind=portal method=OpenFile path=https:", self.log.getvalue())
+        self.portal_alive()
 
-    def test_a_refused_chooser_falls_back_to_xdg_open(self):
+    def test_the_chooser_answers_without_a_second_opener(self):
+        # the pick lands after the call returned, a cancel opens nothing at all
         self.bus()
         window = self.chat()
-        text = self.folder / "notes.txt"
-        text.write_text("hi\n")
-        window.open(str(text))
-        wait_for(lambda: self.lines(self.opened), 15, "fallback opens")
-        self.assertEqual(self.lines(self.shown), ["ChooseApplication fake-open fake-two"])
-        self.assertEqual(self.lines(self.opened), [f"xdg-open {text}"])
-        self.assertIn(f"[chat] portal method=OpenFile path={text} response=2", self.log.getvalue())
+        picked, cancelled = self.folder / "notes.txt", self.folder / "cancel.txt"
+        for path in (picked, cancelled):
+            path.write_text("hi\n")
+            window.open(str(path))
+            asked = len(self.lines(self.shown)) + 1
+            wait_for(lambda: len(self.lines(self.shown)) == asked, 10, f"chooser for {path.name}")
+        wait_for(lambda: self.lines(self.opened), 10, "picked app opens")
+        time.sleep(2)
+        self.assertEqual(self.lines(self.shown), ["ChooseApplication fake-open fake-two"] * 2)
+        self.assertEqual(self.lines(self.opened), [f"two {picked}"])
+        for path in (picked, cancelled):
+            self.assertIn(f"[chat] open kind=portal method=OpenFile path={path} code=0\n", self.log.getvalue())
+        self.portal_alive()
 
     def test_no_portal_falls_back_to_file_manager_then_xdg_open(self):
         self.bus(portal=False, file_manager=False)
@@ -638,8 +679,9 @@ class TestPortal(unittest.TestCase):
         wait_for(lambda: len(self.lines(self.opened)) == 2, 20, "fallback opens")
         self.assertEqual(sorted(self.lines(self.opened)), [f"xdg-open {self.folder}", f"xdg-open {self.png}"])
         log = self.log.getvalue()
-        self.assertIn(f"[chat] portal method=OpenDirectory path={self.png} response=none", log)
-        self.assertIn(f"[chat] portal method=OpenFile path={self.png} response=none", log)
+        for method in ("OpenDirectory", "OpenFile"):
+            self.assertIn(f"[chat] open kind=portal method={method} path={self.png} code=1 why=Error: "
+                          "GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown", log)
         self.assertIn(f"[chat] open kind=file path={self.png} with=gdbus code=1", log)
 
 
