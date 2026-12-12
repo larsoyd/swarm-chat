@@ -32,6 +32,7 @@ OWN = ("#0e4371", "#134876")
 PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#ff4500", "#3fc078",
            "#dea821", "#df7020", "#5f9ea0", "#6fb8ff", "#ff69b4", "#c493f0", "#00ff7f"]
 FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
+INPUT_LINES = 4
 FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Liberation Sans", 11
 MONO = "Consolas" if lib.WINDOWS else "Liberation Mono"
 CODE, LINK, HOT = "#b0cce9", "#7f8ca3", "#2c3442"
@@ -568,15 +569,21 @@ class Chat:
         gear.bind("<Leave>", lambda _e: gear.itemconfigure("gear", fill=DIM))
         self.box = box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
-        self.typed = tk.StringVar()
-        self.entry = tk.Entry(box, textvariable=self.typed, bg=INPUT, fg=FG, insertbackground=FG, relief="flat",
-                              highlightthickness=0, font=self.font)
-        self.entry.pack(fill="x", padx=6, ipady=5)
+        # wraps and grows a line at a time up to INPUT_LINES, then scrolls
+        self.entry = tk.Text(box, bg=INPUT, fg=FG, insertbackground=FG, relief="flat", highlightthickness=0,
+                             font=self.font, wrap="word", undo=True, maxundo=-1, width=1, height=1, padx=0, pady=5)
+        self.entry.pack(fill="x", padx=6)
+        self.lines = 1
         self.hint = tk.Label(box, text="Send message as THE_BOSS...", bg=INPUT, fg=HINT, font=self.font)
         self.hint.bind("<Button-1>", lambda _e: self.entry.focus_set())
-        self.typed.trace_add("write", lambda *_: (self.show_hint(), self.tk.after_idle(self.suggest)))
+        self.entry.bind("<<Modified>>", self.changed)
+        self.entry.bind("<Configure>", lambda _e: self.fit())
         self.show_hint()
         self.entry.bind("<Return>", self.send)
+        for seq, fn in (("<Control-a>", self.select_all), ("<Control-BackSpace>", lambda: self.cut_word(True)),
+                        ("<Control-Delete>", lambda: self.cut_word(False)), ("<<Paste>>", self.paste),
+                        ("<Control-y>", lambda: self.entry.event_generate("<<Redo>>"))):
+            self.entry.bind(seq, lambda _e, f=fn: (f(), self.entry.see("insert"), "break")[-1])
         self.cycle = None
         # tab completes in place and never moves focus out of the box
         for seq, fn in (("<Tab>", lambda: self.tab(1)), ("<ISO_Left_Tab>", lambda: self.tab(-1)),
@@ -596,20 +603,58 @@ class Chat:
         self.pop.tag_configure("hover", background=HOVER, lmargincolor=HOVER)
         self.pop.tag_configure("pick", background=PICKED, lmargincolor=ACCENT)
 
+    def typed(self):
+        return self.entry.get("1.0", "end-1c")
+
     def word(self):
-        cur = self.entry.index("insert")
-        return re.search(r"\S*$", self.entry.get()[:cur])[0], cur
+        before = self.entry.get("1.0", "insert")
+        return re.search(r"\S*$", before)[0], len(before)
 
     def replace(self, a, b, text):
-        self.entry.delete(a, b)
-        self.entry.insert(a, text)
-        self.entry.icursor(a + len(text))
+        self.entry.delete(f"1.0+{a}c", f"1.0+{b}c")
+        self.entry.insert(f"1.0+{a}c", text)
+        self.entry.mark_set("insert", f"1.0+{a + len(text)}c")
+
+    def changed(self, _event):
+        self.entry.edit_modified(False)
+        self.show_hint()
+        self.fit()
+        self.tk.after_idle(self.suggest)
+
+    def fit(self):
+        n = min(INPUT_LINES, self.entry.count("1.0", "end", "update", "displaylines") or 1)
+        if n != self.lines:
+            self.lines = n
+            self.entry.configure(height=n)
+            log(f"input lines={n}")
+
+    def select_all(self):
+        self.entry.tag_add("sel", "1.0", "end-1c")
+        self.entry.mark_set("insert", "end-1c")
+
+    def cut_word(self, back):
+        e = self.entry
+        if back:
+            e.delete(f"insert-{len(re.search(r'\S*\s*$', e.get('1.0', 'insert'))[0])}c", "insert")
+        else:
+            e.delete("insert", f"insert+{len(re.match(r'\s*\S*\s*', e.get('insert', 'end-1c'))[0])}c")
+
+    def paste(self):
+        try:
+            clip = self.tk.clipboard_get()
+        except tk.TclError:
+            return
+        self.entry.edit_separator()
+        if self.entry.tag_ranges("sel"):
+            self.entry.delete("sel.first", "sel.last")
+        self.entry.insert("insert", clip)
+        self.entry.edit_separator()
 
     def tab(self, step):
         if self.query is not None:
             return self.choose() if step > 0 else self.step(-1)
         (word, cur), c = self.word(), self.cycle
-        if c and c[:2] == (self.entry.get(), cur):
+        if c and c[:2] == (self.typed(), cur):
             hits, start, i = c[2], c[3], (c[4] + step) % len(c[2])
         else:
             if word.startswith("@"):
@@ -620,7 +665,7 @@ class Chat:
                 return "break"
             start, i = cur - len(word), 0 if step > 0 else len(hits) - 1
         self.replace(start, cur, hits[i] + " ")
-        self.cycle = (self.entry.get(), self.entry.index("insert"), hits, start, i)
+        self.cycle = (self.typed(), start + len(hits[i]) + 1, hits, start, i)
         return "break"
 
     def suggest(self):
@@ -719,7 +764,7 @@ class Chat:
         return "break"
 
     def show_hint(self):
-        if self.typed.get():
+        if self.typed():
             self.hint.place_forget()
         else:
             self.hint.place(x=8, rely=0.5, anchor="w")
@@ -746,6 +791,7 @@ class Chat:
         self.emotes.rezoom()
         if self.query is not None:
             self.fill()
+        self.fit()
         self.stick()
         log(f"zoom size={self.size}")
 
@@ -1182,10 +1228,12 @@ class Chat:
     def send(self, _event):
         if self.query is not None:
             return self.choose()
-        text = self.entry.get().strip()
+        text = self.typed().strip()
         if text:
             lib.post(self.room, lib.BOSS, text)
-            self.entry.delete(0, "end")
+            self.entry.delete("1.0", "end")
+            self.entry.edit_reset()
+        return "break"
 
 
 def sources():
