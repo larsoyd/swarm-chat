@@ -304,7 +304,8 @@ class TestProtocol(RoomCase):
         self.assertIn("post --room t --as otter", r.stdout)
         self.assertIn("about one message in 3 carries an emote", r.stdout)
         self.assertIn("personality temperature is 0.5", r.stdout)
-        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop", "heads-down"):
+        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop", "heads-down",
+                     "one-line brief", '-- "brief"', "report file"):
             self.assertIn(want, r.stdout)
         self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
         self.assertLessEqual(len(r.stdout.splitlines()), 45)
