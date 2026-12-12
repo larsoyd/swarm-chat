@@ -364,6 +364,9 @@ class Options:
         self.chat, self.pages = chat, settings.pages()
         self.win = win = tk.Toplevel(chat.tk, bg=WINDOW)
         win.title("swarm options")
+        # a pinned main window would otherwise cover the dialog
+        win.transient(chat.tk)
+        win.attributes("-topmost", chat.pin.get())
         win.geometry("640x420")
         win.columnconfigure(1, weight=1)
         win.rowconfigure(0, weight=1)
@@ -722,7 +725,10 @@ class Chat:
 
     def options(self):
         if self.dialog and self.dialog.win.winfo_exists():
+            self.dialog.win.deiconify()
             self.dialog.win.lift()
+            self.dialog.list.focus_force()
+            log("options raised")
             return
         log("options open")
         self.dialog = Options(self)
