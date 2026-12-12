@@ -115,9 +115,9 @@ class TestCli(RoomCase):
         self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
         r = run("start", "--room", "outside", "--no-window", env=self.env, cwd=plain)
         got = json.loads(Path(self.root, "outside", "project.json").read_text())
-        self.assertEqual(Path(got["dir"]).resolve(), plain.resolve(), "cwd outside a repo")
+        self.assertIsNone(got["dir"])
         import hover
-        self.assertEqual(hover.project(Path(self.root, "outside")).resolve(), plain.resolve())
+        self.assertIsNone(hover.project(Path(self.root, "outside")))
         self.assertIsNone(hover.project(Path(self.root, "none")), "no record means no code hover")
 
     def test_cli_refuses_boss_and_system_names(self):
@@ -237,6 +237,34 @@ class TestCli(RoomCase):
             f.write(whole[20:])
         self.assertEqual(len(self.read("ada")), 1)
 
+    def test_watch_routes_attention_without_consuming_manager_reads(self):
+        self.post("manager", "@otter can you check?")
+        self.post("pixel", "@otter-cut or @managerial?")
+        self.post("pixel", "ready", to="otter")
+        self.post("otter", "look @manager")
+        self.boss_says("hello")
+        args = ("watch", "--room", self.room, "--idle", "otter", "--wait", "0")
+        r = run(*args, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([line.split(" ", 1)[1] for line in r.stdout.splitlines()],
+                         ["pixel: @otter ready", "otter: look @manager", "THE_BOSS: hello"])
+        self.assertEqual(run(*args, env=self.env).stdout, "")
+        self.assertEqual(len(self.read("manager")), 4)
+        self.post("pixel", "@otter still there?")
+        self.assertEqual(run("watch", "--room", self.room, "--wait", "0", env=self.env).stdout, "")
+        run("end", "--room", self.room, env=self.env)
+        self.assertIn("swarm ended", run(*args, env=self.env).stdout)
+
+    def test_watch_waits_past_chatter_for_boss(self):
+        self.post("pixel", "comparing notes")
+        with subprocess.Popen([*CMD, "watch", "--room", self.room, "--wait", "6"],
+                              stdout=subprocess.PIPE, text=True, env=self.env) as watcher:
+            time.sleep(0.5)
+            self.boss_says("how is it going?")
+            out, _ = watcher.communicate(timeout=8)
+        self.assertEqual(watcher.returncode, 0)
+        self.assertEqual(out.partition(" ")[2].strip(), "THE_BOSS: how is it going?")
+
     def test_read_wait_bounded(self):
         t = time.monotonic()
         self.assertEqual(self.read("ada", "--wait", "1"), [])
@@ -302,6 +330,38 @@ class TestCli(RoomCase):
         else:
             want = Path(f"/tmp/claude-{os.getuid()}/swarm")
         self.assertEqual(Path(out), want)
+
+
+class TestMacOS(unittest.TestCase):
+    @unittest.skipIf(swarmlib.WINDOWS, "requires POSIX alarm")
+    def test_watchdog_keeps_pid_and_expires_without_timeout_tool(self):
+        script = "import os,time; print(os.getpid(), os.getpgrp(), flush=True); time.sleep(3)"
+        with unittest.mock.patch.object(swarmlib, "MACOS", True):
+            with swarmlib.spawn([sys.executable, "-c", script], 1, env=dict(os.environ, PATH=""),
+                                stdout=subprocess.PIPE, text=True) as proc:
+                output, _ = proc.communicate(timeout=5)
+                self.assertEqual(output.strip(), f"{proc.pid} {proc.pid}")
+                self.assertEqual(proc.returncode, -signal.SIGALRM)
+
+    def test_apple_emoji_uses_native_strike(self):
+        import emotes
+        with unittest.mock.patch("PIL.ImageFont.truetype") as load:
+            emotes.truetype.__wrapped__(emotes.APPLE_EMOJI)
+            load.assert_called_once_with(emotes.APPLE_EMOJI, 160)
+
+    def test_finder_reveal_and_folder_fallback(self):
+        import chat
+        path = Path("/project/a file.py")
+        window = chat.Chat.__new__(chat.Chat)
+        with (unittest.mock.patch.object(swarmlib, "MACOS", True),
+              unittest.mock.patch.object(swarmlib, "WINDOWS", False),
+              unittest.mock.patch.object(swarmlib, "spawn") as spawn,
+              unittest.mock.patch.dict(os.environ)):
+            os.environ.pop("SWARM_OPEN", None)
+            spawn.return_value.wait.return_value = 1
+            window.reveal(path)
+            self.assertEqual([call.args[0] for call in spawn.call_args_list],
+                             [["open", "-R", str(path)], ["open", str(path.parent)]])
 
 
 class TestCommand(unittest.TestCase):
@@ -389,6 +449,13 @@ class TestProtocol(RoomCase):
         self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
         self.assertLessEqual(len(r.stdout.splitlines()), 45)
 
+    def test_default_workers_stay_for_signoff(self):
+        out = self.protocol().stdout
+        for phrase in ("at most 3 at a time", "ask for feedback", "one message in 3 is banter",
+                       "one message in 3 carries an emote", "60 rounds", "sign off in your own voice"):
+            self.assertIn(phrase, out)
+        self.assertLess(out.index("60 rounds"), out.index("sign off in your own voice"))
+
     def test_follows_settings_and_temperature(self):
         r = self.protocol("--temperature", "0.9", emote_every=7, banter_every=4, max_subagents=2)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -423,6 +490,11 @@ class TestProtocol(RoomCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("refused: temperature 1.5", r.stderr)
 
+
+TWITCH_GLOBALS = [{"provider": 0, "code": "NewGlobal", "urls": [
+    {"url": "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_abc/default/light/1.0"}]},
+    {"provider": 0, "code": "Kappa", "urls": [
+        {"url": "https://static-cdn.jtvnw.net/emoticons/v2/123/default/light/1.0"}]}]
 
 BTTV = [{"id": "aa1", "code": "FeelsGoodMan", "imageType": "png", "animated": False, "modifier": False},
         {"id": "aa2", "code": "catJAM", "imageType": "gif", "animated": True, "modifier": False},
@@ -459,6 +531,18 @@ class TestEmotes(unittest.TestCase):
         self.em = emotes
         self.dir = Path(tempfile.mkdtemp(prefix="swarm-emotes-"))
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def test_offline_uses_stale_index_and_cached_images_only(self):
+        fetch = unittest.mock.Mock(side_effect=AssertionError("network access"))
+        self.em.save_index(self.dir, {"ts": 1, "providers": {"twitch": {"NewCode": ["u", False]}}})
+        cached = self.em.image_path(self.dir, "u")
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(b"cached")
+        with unittest.mock.patch.dict(os.environ, SWARM_OFFLINE="1"):
+            self.assertIn("NewCode", self.em.load_index(self.dir, fetch))
+            self.assertEqual(self.em.image_file(self.dir, "u", fetch), cached)
+            self.assertIsNone(self.em.image_file(self.dir, "missing", fetch))
+        fetch.assert_not_called()
 
     def test_twitch_smileys_are_emotes(self):
         for code in (":)", ";)", ":D", "<3", "B)", ":P", ";P", "o_O", ":\\"):
@@ -537,8 +621,13 @@ class TestEmotes(unittest.TestCase):
         got = self.em.emoji_frames(seq, 28, self.dir, None)
         self.assertEqual([(f.size, f.getpixel((5, 5))) for f, _ in got], [((28, 28), (250, 200, 0, 255))])
         self.assertEqual(self.em.emoji_frames(seq, 28, self.dir, self.em.emoji_font())[0][0].height, 28)
-        plain = "C:/Windows/Fonts/arial.ttf" if swarmlib.WINDOWS else subprocess.run(
-            ["fc-match", "-f", "%{file}", "sans"], capture_output=True, text=True, timeout=5).stdout
+        if swarmlib.MACOS:
+            plain = "/System/Library/Fonts/Helvetica.ttc"
+        elif swarmlib.WINDOWS:
+            plain = "C:/Windows/Fonts/arial.ttf"
+        else:
+            plain = subprocess.run(["fc-match", "-f", "%{file}", "sans"], capture_output=True,
+                                   text=True, timeout=5).stdout
         with self.assertRaises(ValueError):
             self.em.render_emoji(seq, 28, plain)
         got = self.em.emoji_frames(seq, 28, self.dir, plain)
@@ -563,13 +652,13 @@ class TestEmotes(unittest.TestCase):
                                "Clap": ["https://cdn.7tv.app/emote/e2/2x.webp", False]})
 
     def test_twitch_globals_present(self):
-        got = self.em.parse_twitch(None)
+        got = self.em.twitch_defaults()
         self.assertEqual(got["Kappa"], ["https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0", False])
         self.assertIn("PogChamp", got)
 
     def fake_fetch(self, fail=()):
         calls = []
-        bodies = {"bttv": BTTV, "ffz": FFZ, "7tv": SEVENTV}
+        bodies = {"bttv": BTTV, "ffz": FFZ, "7tv": SEVENTV, "twitch": TWITCH_GLOBALS}
 
         def fetch(url):
             calls.append(url)
@@ -584,13 +673,26 @@ class TestEmotes(unittest.TestCase):
     def test_index_cached_then_expires(self):
         fetch, calls = self.fake_fetch()
         idx = self.em.load_index(self.dir, fetch, now=1000.0)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 4)
         self.assertIn("catJAM", idx)
         self.assertIn("Kappa", idx)
         self.em.load_index(self.dir, fetch, now=1000.0 + 23 * 3600)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 4)
         self.em.load_index(self.dir, fetch, now=1000.0 + 25 * 3600)
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 8)
+
+    def test_twitch_refresh_and_offline_fallback(self):
+        fetch, _ = self.fake_fetch()
+        idx = self.em.load_index(self.dir, fetch, now=1000)
+        self.assertEqual(idx["NewGlobal"], ["https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_abc/default/dark/2.0", False])
+        self.assertIn("/123/", idx["Kappa"][0])
+        self.assertIn("PogChamp", idx)
+        foreign = "https://invalid.example/emoticons/v2/25/default/light/1.0"
+        for body in ([], None, [{"provider": 0, "code": "bad", "urls": [{"url": foreign}]}]):
+            def stale(url):
+                return json.dumps(body) if url == self.em.PROVIDERS["twitch"][0] else fetch(url)
+            self.assertEqual(self.em.load_index(self.dir, stale, now=1000 + 25 * 3600), idx)
+        self.assertEqual(self.em.load_index(self.dir, refresh=False), idx)
 
     def test_index_failure_keeps_stale_provider(self):
         fetch, _ = self.fake_fetch()
@@ -614,7 +716,8 @@ class TestEmotes(unittest.TestCase):
 
         def fetch(url):
             return json.dumps({self.em.PROVIDERS["bttv"][0]: bttv, self.em.PROVIDERS["ffz"][0]: FFZ,
-                               self.em.PROVIDERS["7tv"][0]: SEVENTV}[url]).encode()
+                               self.em.PROVIDERS["7tv"][0]: SEVENTV,
+                               self.em.PROVIDERS["twitch"][0]: TWITCH_GLOBALS}[url]).encode()
         idx = self.em.load_index(self.dir, fetch, now=1000.0)
         self.assertIn("jtvnw", idx["Kappa"][0])
         self.assertIn("betterttv", idx["Clap"][0])
@@ -729,6 +832,24 @@ class TestEmotes(unittest.TestCase):
         self.assertEqual(self.em.matches("e", codes, inner=True), ["EZ", "KappaPride", "KEKLUL", "OMEGALUL"])
         self.assertEqual(self.em.matches("", codes), [])
         self.assertEqual(self.em.matches("zzz", codes, inner=True), [])
+
+
+class TestNameFont(unittest.TestCase):
+    def test_named_face_and_fontconfig_alias(self):
+        import chat
+        for family in ("Segoe UI Semibold", "Segoe UI"):
+            with self.subTest(family=family), unittest.mock.patch.object(chat, "FAMILY", "Segoe UI"), \
+                    unittest.mock.patch.object(chat.tkfont, "Font") as make:
+                make.return_value.actual.return_value = {"family": family, "weight": "bold"}
+                chat.name_font(16)
+                make.assert_called_once_with(family="Segoe UI Semibold", size=16)
+
+    def test_missing_face_rejects_silent_substitution(self):
+        import chat
+        with unittest.mock.patch.object(chat.tkfont, "Font") as make:
+            make.return_value.actual.return_value = {"family": "Noto Sans", "weight": "normal"}
+            chat.name_font(18)
+            make.assert_called_with(family=chat.FAMILY, size=18, weight="bold")
 
 
 class TestClock(unittest.TestCase):
@@ -1090,6 +1211,44 @@ class TestHover(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         return d, code_repo(d)
 
+    def test_private_paths(self):
+        d, _ = self.repo()
+        (d / "private.txt").write_text("dummy")
+        (d / "alias.txt").symlink_to("private.txt")
+        subprocess.run(["git", "-C", str(d), "add", "alias.txt"], check=True, timeout=10)
+        for name in (".git/config", "private.txt", "alias.txt"):
+            with self.subTest(name=name):
+                self.assertIsNone(self.h.lookup(d, self.h.candidates(name)))
+
+    def test_legacy_non_repo(self):
+        with tempfile.TemporaryDirectory() as folder:
+            d = Path(folder)
+            (d / ".ssh").mkdir()
+            (d / ".ssh/id_rsa").write_text("dummy")
+            (d / "project.json").write_text(json.dumps({"dir": folder}))
+            self.assertIsNone(self.h.lookup(d, self.h.candidates(".ssh/id_rsa")))
+            self.assertIsNone(self.h.project(d))
+
+    def test_binary_and_oversized_previews(self):
+        d, _ = self.repo()
+        for data in (b"PNG\0data", b"\x89PNG\r\n", b"x" * 1048577):
+            with self.subTest(size=len(data)):
+                (d / "src/lex.py").write_bytes(data)
+                self.assertIsNone(self.h.lookup(d, self.h.candidates("lex.py")))
+
+    def test_lookup_worker_recovers(self):
+        import chat
+        from unittest.mock import patch
+        d, head = self.repo()
+        worker = chat.Lookups(None, d)
+        self.addCleanup(worker.stop)
+        with patch.object(self.h, "git", side_effect=[head, None, RuntimeError("failed")]):
+            for token in ("missing", "error"):
+                worker.request(token, [("commit", head)])
+                self.assertEqual(worker.done.get(timeout=2)[:2], (token, None))
+        worker.request("next", self.h.candidates("lex.py"))
+        self.assertEqual(worker.done.get(timeout=5)[1][1], "src/lex.py")
+
     def test_lookup_file_with_lines(self):
         d, _ = self.repo()
         kind, title, rows, _ = self.h.lookup(d, self.h.candidates("src/lex.py:20"))
@@ -1097,6 +1256,7 @@ class TestHover(unittest.TestCase):
         self.assertEqual(rows[0], ("15", "x15 = 15", False))
         self.assertEqual([r[1] for r in rows if r[2]], ["x20 = 20"])
         (d / "src" / "wide.py").write_text("y = '" + "w" * 300 + "'\n")
+        subprocess.run(["git", "-C", str(d), "add", "src/wide.py"], check=True, timeout=10)
         _, _, rows, _ = self.h.lookup(d, self.h.candidates("src/wide.py"))
         self.assertEqual((len(rows[0][1]), rows[0][1][-1]), (self.h.WIDE, "\u2026"), "long lines end in an ellipsis")
         kind, title, rows, _ = self.h.lookup(d, self.h.candidates("lex.py"))
@@ -1309,7 +1469,7 @@ class TestWindowLife(unittest.TestCase):
         self.root = tempfile.mkdtemp(prefix="swarm-life-")
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         display = ""
-        if not swarmlib.WINDOWS:
+        if not (swarmlib.WINDOWS or swarmlib.MACOS):
             x = Xvfb().__enter__()
             self.addCleanup(x.__exit__)
             display = x.display
@@ -1336,7 +1496,7 @@ class TestWindowLife(unittest.TestCase):
         self.assertEqual(run("end", "--room", "life", env=self.env).returncode, 0)
         self.wait_exit(meta, 15, "end")
 
-    @unittest.skipIf(swarmlib.WINDOWS, "requires an X display")
+    @unittest.skipIf(swarmlib.WINDOWS or swarmlib.MACOS, "requires an X display")
     def test_wait_ready_rejects_old_log_when_launch_fails(self):
         room = Path(self.root, "old")
         room.mkdir()
@@ -1383,12 +1543,8 @@ class TestWindowLife(unittest.TestCase):
         wait_for(lambda: "shown ada: before the reload" in self.log.read_text(errors="replace"), 15, "first message")
         bump = time.time() + 5
         os.utime(skill / "swarmlib.py", (bump, bump))
-        if swarmlib.WINDOWS:
-            wait_for(lambda: "reload refused file=swarmlib.py" in self.log.read_text(errors="replace"), 30,
-                     f"reload refused in {self.log}")
-        else:
-            wait_for(lambda: self.log.read_text(errors="replace").count("shown ada: before the reload") == 2, 30,
-                     f"history replayed after reload in {self.log}")
+        wait_for(lambda: self.log.read_text(errors="replace").count("shown ada: before the reload") == 2, 30,
+                 f"history replayed after reload in {self.log}")
         self.assertEqual(json.loads(Path(self.root, "life", "window.json").read_text()), old)
         r = run("stop", "--room", "life", env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1417,7 +1573,7 @@ def near(p, colour, tol=12):
 CYAN = lambda p: p[0] < 60 and p[1] > 200 and p[2] > 200
 
 
-@unittest.skipIf(swarmlib.WINDOWS, "drives the window with xdotool on xvfb")
+@unittest.skipIf(swarmlib.WINDOWS or swarmlib.MACOS, "drives the window with xdotool on xvfb")
 class TestWindow(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="swarm-gui-")
@@ -1727,6 +1883,41 @@ class TestWindow(unittest.TestCase):
         self.assertIn("[chat] reloaded file=F5", self.wlog())
         self.assertEqual(window_ids(self.x.display, "swarm: g"), before, "same x window after reload")
         self.assertEqual(self.wlog().count("shown ada: before the reload"), 2, "history replayed after reload")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_bundled_refresh_ignores_adjacent_source(self):
+        skill = Path(self.root, "skill")
+        shutil.copytree(HERE, skill, ignore=shutil.ignore_patterns("__pycache__", ".git", "build", "dist"))
+        source = skill / "chat.py"
+        source.write_bytes(source.read_bytes().replace(b"import sys\n", b"import sys\nsys.frozen = True\n"))
+        subprocess.run([str(skill / "swarm"), "start", "--room", "g", "--wait-ready"],
+                       env=self.env, check=True, timeout=25, capture_output=True)
+        source.write_text("raise RuntimeError('adjacent source ran')")
+        self.focus()
+        self.type("draft")
+        self.reload_by_f5(2)
+        self.sent("draft", 1)
+        self.assertNotIn("adjacent source ran", self.wlog())
+
+    def test_reload_recovers_failed_build_with_draft(self):
+        skill = Path(self.root, "skill")
+        shutil.copytree(HERE, skill, ignore=shutil.ignore_patterns("__pycache__", ".git", "build", "dist"))
+        subprocess.run([str(skill / "swarm"), "start", "--room", "g", "--wait-ready"],
+                       env=self.env, check=True, timeout=25, capture_output=True)
+        before = window_ids(self.x.display, "swarm: g")
+        self.focus()
+        self.type("ac")
+        self.keys("Left")
+        source = skill / "chat.py"
+        good = source.read_text()
+        source.write_text(good.replace("self.build_input(root)", 'self.build_input(root)\n        raise RuntimeError("bad build")'))
+        wait_for(lambda: "bad build" in self.wlog(), 10, "broken build detected")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "previous build restored")
+        self.assertEqual(window_ids(self.x.display, "swarm: g"), before)
+        self.type("b")
+        source.write_text(good)
+        wait_for(lambda: self.wlog().count("[chat] ready") == 3, 10, "fixed build loaded")
+        self.sent("abc", 1)
         self.assertNotIn("Traceback", self.wlog())
 
     def test_reload_drops_removed_key_bindings(self):
@@ -2557,6 +2748,7 @@ class TestWindow(unittest.TestCase):
         self.post("cog", f"landed in {head[:9]}")
         self.post("dee", "see lex.py:30")
         (repo / "src" / "wide.py").write_text("wide = '" + "w" * 300 + "'  # far\n")
+        subprocess.run(["git", "-C", str(repo), "add", "src/wide.py"], check=True, timeout=10)
         self.post("eve", "and `src/wide.py`")
         wait_for(lambda: self.wlog().count("[chat] lookup ") >= 5, 10, "lookups")
         time.sleep(0.5)
@@ -2605,6 +2797,7 @@ class TestWindow(unittest.TestCase):
         repo.mkdir()
         head = code_repo(repo)
         (repo / "src" / "other.py").write_text("y = 1\n")
+        subprocess.run(["git", "-C", str(repo), "add", "src/other.py"], check=True, timeout=10)
         subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "git@github.com:own/proj.git"], check=True,
                        timeout=10)
         subprocess.run(["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", head], check=True, timeout=10)

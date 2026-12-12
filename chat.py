@@ -2,7 +2,7 @@
 import argparse
 import bisect
 import gc
-import importlib
+import importlib.util
 import json
 import math
 import os
@@ -38,8 +38,8 @@ PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#f
            "#dea821", "#df7020", "#5f9ea0", "#6fb8ff", "#ff69b4", "#c493f0", "#00ff7f"]
 FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
 INPUT_LINES = 4
-FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Liberation Sans", 11
-MONO = "Consolas" if lib.WINDOWS else "Liberation Mono"
+FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Helvetica Neue" if lib.MACOS else "Liberation Sans", 11
+MONO = "Consolas" if lib.WINDOWS else "Menlo" if lib.MACOS else "Liberation Mono"
 CODE, LINK, HOT = "#b0cce9", "#7f8ca3", "#2c3442"
 HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
 # muted code colours for the dark theme, diffstat bars like git
@@ -51,6 +51,19 @@ CHIP_FG = {"cmd": "#f0dcae", "flag": "#ecd0ff", "str": "#bcd9ac", "num": "#f0b0b
 SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})|{hover.NAME.pattern}")
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
+
+
+def name_font(size):
+    # Tk exposes only two weights, but can select a semibold face by family name
+    for family in dict.fromkeys((FAMILY, "Segoe UI", "Inter", "Noto Sans")):
+        face = family + " Semibold"
+        font = tkfont.Font(family=face, size=size)
+        actual = font.actual()
+        resolved = actual["family"].casefold()
+        # fontconfig can report the base family and classify semibold as bold
+        if resolved == face.casefold() or (resolved == family.casefold() and actual["weight"] == "bold"):
+            return font
+    return tkfont.Font(family=FAMILY, size=size, weight="bold")
 
 
 def clock(ts):
@@ -294,7 +307,7 @@ class Lookups:
             t = time.monotonic()
             try:
                 got = hover.lookup(self.project, refs)
-            except (OSError, ValueError) as e:
+            except Exception as e:
                 log(f"lookup failed ref={token} err={type(e).__name__}: {e}")
                 got = None
             self.done.put((token, got, time.monotonic() - t))
@@ -520,7 +533,7 @@ class Chat:
         log(f"icon badge=clanker-default sizes={','.join(str(i.width()) for i in self.icons)}")
         root.configure(bg=WINDOW)
         self.font = tkfont.Font(family=FAMILY, size=self.size)
-        self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")
+        self.bold = name_font(self.size)
         self.small = tkfont.Font(family=FAMILY, size=9)
         self.small_mono = tkfont.Font(family=MONO, size=self.size - 2)
         self.build_input(root)
@@ -568,7 +581,8 @@ class Chat:
         root.after(0, self.tick)
         root.after(20, self.animate)
         self.mtimes, self.pending = sources(), None
-        root.after(1000, self.watch)
+        if self.mtimes:
+            root.after(1000, self.watch)
         self.hook("<F5>", lambda _e: self.reload("F5"))
         self.hook("<Control-comma>", lambda _e: self.options())
         self.dialog = None
@@ -746,7 +760,8 @@ class Chat:
         p.tag_raise("pick")
         p.configure(state="disabled")
         self.pick(self.picked)
-        line = max(round(18 * z) if agents else img, self.font.metrics("linespace")) + 2 * pad
+        content = max(round(18 * z), self.bold.metrics("linespace")) if agents else img
+        line = max(content, self.font.metrics("linespace")) + 2 * pad
         if len(self.hits) > POP_ROWS:
             self.popbar.pack(side="right", fill="y", before=self.pop)
         else:
@@ -865,52 +880,62 @@ class Chat:
         self.tk.after(1000, self.watch)
 
     def reload(self, why):
-        if lib.WINDOWS:
-            log(f"reload refused file={why} err=not supported on windows")
-            return
+        code = {}
         for f in sources():
             try:
-                compile(f.read_text(), str(f), "exec")
+                code[f] = compile(f.read_bytes(), str(f), "exec")
             except (SyntaxError, ValueError, OSError) as e:
                 log(f"reload refused file={f.name} err={type(e).__name__}: {e}")
                 return
-        self.tk.after_idle(self.swap, why)
+        self.tk.after_idle(self.swap, why, code)
 
-    def swap(self, why):
+    def swap(self, why, code):
         a = argparse.Namespace(**{**vars(self.a), "pin": self.pin.get()})
+        draft, cursor = self.typed(), self.entry.index("insert")
+        previous = {f.stem: sys.modules.get(f.stem) for f in code}
+        candidate = None
         try:
-            mods = [sys.modules[m] for m in ("swarmlib", "emotes", "settings", "hover", "protocol") if m in sys.modules]
-            for m in mods:
-                importlib.reload(m)
-            fresh = importlib.reload(sys.modules["chat"]) if "chat" in sys.modules else importlib.import_module("chat")
-            self.teardown()
-            fresh.Chat(a, self.tk, self.size, self.deadline)
-            # collected once this frame lets go of the old chat
-            self.tk.after_idle(freed, weakref.ref(self))
+            # separate namespaces keep the previous build usable after a failed edit
+            for f, body in code.items():
+                spec = importlib.util.spec_from_file_location(f.stem, f)
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[f.stem] = module
+                exec(body, vars(module))
+            cls = sys.modules["chat"].Chat if code else type(self)
+            candidate = cls.__new__(cls)
+            self.teardown(self.tk)
+            cls.__init__(candidate, a, self.tk, self.size, self.deadline)
         except Exception as e:
-            log(f"reload fallback=execv file={why} err={type(e).__name__}: {e}")
-            self.restart(why)
-        log(f"reloaded file={why} pid={os.getpid()} mode=inplace threads={threading.active_count()}")
+            for name, old in previous.items():
+                if old is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = old
+            log(f"reload refused file={why} err={type(e).__name__}: {e}")
+            if candidate is None:
+                return
+            Chat.teardown(candidate, self.tk)
+            candidate = type(self)(a, self.tk, self.size, self.deadline)
+        else:
+            log(f"reloaded file={why} pid={os.getpid()} mode=inplace threads={threading.active_count()}")
+        if draft:
+            candidate.entry.insert("1.0", draft)
+            candidate.entry.mark_set("insert", cursor)
+            candidate.entry.edit_reset()
+        self.tk.after_idle(freed, weakref.ref(self))
 
-    def teardown(self):
-        # nothing of this chat may run once the next one owns the root
-        for job in self.tk.tk.splitlist(self.tk.tk.call("after", "info")):
-            self.tk.after_cancel(job)
-        # tcl keeps every python callback alive until its command is deleted, and with it this chat
-        for unbind, seq, command in self.globals:
+    def teardown(self, root):
+        for job in root.tk.splitlist(root.tk.call("after", "info")):
+            root.after_cancel(job)
+        for unbind, seq, command in getattr(self, "globals", ()):
             unbind(seq)
-            self.tk.deletecommand(command)
-        for w in self.tk.winfo_children():
+            root.deletecommand(command)
+        for w in root.winfo_children():
             w.destroy()
-        self.emotes.stop()
-        if self.lookups:
-            self.lookups.stop()
-
-    def restart(self, why):
-        argv = strip_args(sys.argv[1:], {"--geometry": 1, "--pin": 0})
-        argv += ["--geometry", self.tk.geometry()] + (["--pin"] if self.pin.get() else [])
-        log(f"reloaded file={why} pid={os.getpid()} mode=execv")
-        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())] + argv)
+        for worker in ("emotes", "lookups"):
+            service = getattr(self, worker, None)
+            if service:
+                service.stop()
 
     def hook(self, seq, fn, every=True):
         bind, unbind = (self.tk.bind_all, self.tk.unbind_all) if every else (self.tk.bind, self.tk.unbind)
@@ -1020,7 +1045,7 @@ class Chat:
         self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
 
     def open(self, path):
-        opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "xdg-open")
+        opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "open" if lib.MACOS else "xdg-open")
         if opener == "startfile":
             os.startfile(path)
         else:
@@ -1040,6 +1065,8 @@ class Chat:
         # the file manager selects the file, its folder opens when that fails
         if lib.WINDOWS:
             argv = ["explorer", f"/select,{path}"]
+        elif lib.MACOS:
+            argv = ["open", "-R", str(path)]
         else:
             fm = "org.freedesktop.FileManager1"
             argv = ["gdbus", "call", "--session", "--dest", fm, "--object-path", "/org/freedesktop/FileManager1",
@@ -1151,8 +1178,18 @@ class Chat:
             room = self.text.winfo_width() - 2 * round(8 * self.size / BASE_PT) - 2 * 8 - 2
             lines = hover.wrap(row, self.measure, min(MENTION_WRAP * zero, room))
             cols = -(-max(sum(self.measure(p, tags) for p, tags in line) for line in lines) // zero)
-            # a line an emote makes taller counts as more text lines
-            rows = sum(-(-max([tall] + [p.height() for p, _ in ln if not isinstance(p, str)]) // tall) for ln in lines)
+            # the name face and inline images may be taller than the body text
+            name_height = self.bold.metrics("linespace")
+            pixels = 0
+            for line in lines:
+                height = tall
+                for piece, tags in line:
+                    if not isinstance(piece, str):
+                        height = max(height, piece.height())
+                    elif any(tag.startswith("n:") for tag in tags):
+                        height = max(height, name_height)
+                pixels += height
+            rows = -(-pixels // tall)
             return "mention", (lines, self.font, cols, rows), f"name={key[2]} reply={who}: {text}"
         got = self.lookups.found.get(key[1])
         if not got:
@@ -1323,23 +1360,13 @@ class Chat:
 def sources():
     here = Path(__file__).resolve().parent
     out = {}
-    for name in ("chat.py", "swarmlib.py", "emotes.py", "settings.py", "hover.py"):
+    if getattr(sys, "frozen", False):
+        return out
+    for name in ("swarmlib.py", "emotes.py", "settings.py", "hover.py", "chat.py"):
         try:
             out[here / name] = (here / name).stat().st_mtime_ns
         except OSError:
             out[here / name] = None
-    return out
-
-
-def strip_args(argv, takes):
-    out, skip = [], 0
-    for x in argv:
-        if skip:
-            skip -= 1
-        elif x in takes:
-            skip = takes[x]
-        else:
-            out.append(x)
     return out
 
 

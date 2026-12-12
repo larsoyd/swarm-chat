@@ -3,12 +3,14 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
 if WINDOWS:
     import ctypes
     import msvcrt
@@ -64,11 +66,16 @@ def locked(d):
 
 
 def spawn(argv, secs, **kw):
-    # posix runs it under a coreutils watchdog in its own session, windows detaches it with no console
     if WINDOWS:
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
         return subprocess.Popen(argv, creationflags=flags, stdin=subprocess.DEVNULL, **kw)
-    return subprocess.Popen(["timeout", str(secs), *argv], start_new_session=True, stdin=subprocess.DEVNULL, **kw)
+    if MACOS:
+        # alarm survives exec and keeps the recorded pid without requiring coreutils
+        wrapper = "import os,signal,sys; signal.alarm(int(sys.argv[1])); os.execvp(sys.argv[2], sys.argv[2:])"
+        watchdog = [sys.executable, "-I", "-S", "-c", wrapper]
+    else:
+        watchdog = ["timeout"]
+    return subprocess.Popen([*watchdog, str(secs), *argv], start_new_session=True, stdin=subprocess.DEVNULL, **kw)
 
 
 def started(pid):

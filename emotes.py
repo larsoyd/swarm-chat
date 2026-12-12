@@ -128,8 +128,25 @@ def http_get(url):
         return r.read()
 
 
-def parse_twitch(_data):
+def twitch_defaults():
     return {c: [TWITCH_CDN.format(i), False] for c, i in TWITCH.items()}
+
+
+def parse_twitch(data):
+    # take only the id from the public mirror and build our own dark cdn urls
+    out = {}
+    for e in data:
+        if e["provider"] != 0 or not re.fullmatch(r"\S{1,100}", e["code"]):
+            continue
+        for image in e["urls"]:
+            match = re.fullmatch(r"https://static-cdn\.jtvnw\.net/emoticons/v2/([\w-]+)/default/(?:light|dark)/[123]\.0",
+                                 image["url"])
+            if match:
+                out[e["code"]] = [TWITCH_CDN.format(match[1]), False]
+                break
+    if not out:
+        raise ValueError("empty Twitch emote list")
+    return out
 
 
 def parse_bttv(data):
@@ -157,6 +174,7 @@ PROVIDERS = OrderedDict([
     ("7tv", ("https://7tv.io/v3/emote-sets/global", parse_7tv)),
     ("bttv", ("https://api.betterttv.net/3/cached/emotes/global", parse_bttv)),
     ("ffz", ("https://api.frankerfacez.com/v1/set/global", parse_ffz)),
+    ("twitch", ("https://emotes.adamcy.pl/v1/global/emotes/twitch", parse_twitch)),
 ])
 
 
@@ -177,15 +195,16 @@ def save_index(d, idx):
 def merged(idx):
     out = dict(EXTRA)
     for name in PROVIDERS:
+        if name == "twitch":
+            out.update(twitch_defaults())
         out.update(idx["providers"].get(name, {}))
-    out.update(parse_twitch(None))
     return out
 
 
 def load_index(d, fetch=http_get, now=None, refresh=True):
     now = time.time() if now is None else now
     idx = read_index(d)
-    if not refresh or (idx["ts"] and 0 <= now - idx["ts"] < TTL):
+    if not refresh or os.environ.get("SWARM_OFFLINE") == "1" or (idx["ts"] and 0 <= now - idx["ts"] < TTL):
         return merged(idx)
     ok, t = [], time.monotonic()
     for name, (url, parse) in PROVIDERS.items():
@@ -262,6 +281,7 @@ ONE = (f"(?:[\U0001F1E6-\U0001F1FF]{{2}}|[0-9#*]\uFE0F?\u20E3|(?:[{PRESENT}]|[\u
        f"{MODS})")
 EMOJI = re.compile(f"{ONE}(?:\u200D[\u2000-\u3300\U0001F000-\U0001FAFF]{MODS})*")
 TWEMOJI = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@v17.0.3/assets/72x72/{}.png"
+APPLE_EMOJI = "/System/Library/Fonts/Apple Color Emoji.ttc"
 FONTS = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
          "C:/Windows/Fonts/seguiemj.ttf"]
 
@@ -275,6 +295,8 @@ def emoji_split(text):
 
 
 def emoji_font():
+    if sys.platform == "darwin" and Path(APPLE_EMOJI).is_file():
+        return APPLE_EMOJI
     try:
         r = subprocess.run(["fc-match", "-f", "%{file}\n%{color}", "emoji:color=true"], capture_output=True,
                            text=True, timeout=5)
@@ -288,9 +310,9 @@ def emoji_font():
 
 @cache
 def truetype(path):
-    # bitmap colour fonts only open at their one strike size
+    # bitmap colour fonts only open at supported strike sizes
     from PIL import ImageFont
-    return ImageFont.truetype(path, 109)
+    return ImageFont.truetype(path, 160 if path == APPLE_EMOJI else 109)
 
 
 def render_emoji(seq, height, font):
@@ -339,6 +361,8 @@ def image_file(d, url, fetch=http_get):
     if path.is_file():
         return path
     try:
+        if os.environ.get("SWARM_OFFLINE") == "1":
+            return None
         data = fetch(url)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(f".{os.getpid()}")

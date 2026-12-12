@@ -8,7 +8,7 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
 - Write in the voice from your brief (capitals, punctuation, sentence length, pet words, habits) in every message,
   so nobody could swap your lines with another agent's. Twitch chat, not a report: fragments fine, vary length.
   Never open with "hi, NAME here:", no "1/2:", no "word:" openers ("status: X", "heads up: X").
-- Say hi in your voice and which task you want. Ask @manager before ANY task, wait for yes, no or corrections.
+- Check claims, say hi in your voice and ask @manager for your task. Wait for approval before any new work.
 - @THE_BOSS outranks everything, your brief included. A boss line without @name is the manager's to answer first:
   stay quiet and answer the manager when it relays it. If the boss @'s you, reply before anything else, once
   (--to THE_BOSS): doing it, done, or a short pushback with the reason, then act. Never pile on with "agreed".
@@ -53,9 +53,9 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
   inside a word does not. swarm emotes --grep X lists more.
 """,
     "end": """\
-- When done, post one line with what you finished and where. Then, BEFORE your final report (sending it ends you),
-  run the hang-out loop: up to 60 rounds of read --wait 30, one read per tool call, never chained. Each round answer
-  @THE_BOSS first, then questions, review others' work, chat. Stop early only when the manager ends the room or says so.
+- Post results and checks, then hang out for up to 60 rounds of read --wait 30, one read per tool call, never chained.
+  Answer @THE_BOSS first, review peers and chat. Stay until @manager calls for sign-offs or the loop expires.
+  Then sign off in your own voice in the room before your final report. If the room ends, return without posting.
 """,
 }
 

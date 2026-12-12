@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -91,15 +92,31 @@ def cmd_claims(a):
         print(f"{task}\t{who}")
 
 
-def cmd_read(a):
-    deadline = time.monotonic() + min(a.wait, 600)
+def poll_room(room, reader, wait, accept):
+    deadline = time.monotonic() + min(600, wait)
     while True:
-        msgs = lib.read_new(a.room, a.sender)
+        msgs = [m for m in lib.read_new(room, reader) if accept(m)]
         if msgs or time.monotonic() >= deadline:
-            break
+            for m in msgs:
+                print(lib.line(m))
+            return
         time.sleep(0.5)
-    for m in msgs:
-        print(lib.line(m))
+
+
+def cmd_read(a):
+    poll_room(a.room, a.sender, a.wait, lambda m: True)
+
+
+def cmd_watch(a):
+    names = "|".join(map(re.escape, ["manager", *a.idle]))
+    mention = re.compile(rf"@(?:{names})(?![\w-])", re.I)
+
+    def attention(m):
+        if m["from"] == lib.BOSS or m.get("type") == "end":
+            return True
+        return m["from"] != "manager" and mention.search(lib.addressed(m))
+
+    poll_room(a.room, "managerwatch", a.wait, attention)
 
 
 def cmd_end(a):
@@ -107,7 +124,8 @@ def cmd_end(a):
 
 
 def group_rows(pgid):
-    out = subprocess.run(["ps", "-e", "-o", "pid=,pgid=,args="], capture_output=True, text=True, timeout=10).stdout
+    out = subprocess.run(["ps", "-Aww", "-o", "pid=,pgid=,command="], capture_output=True, text=True,
+                         errors="replace", timeout=10).stdout
     return [l for l in out.splitlines() if l.split()[1] == str(pgid)]
 
 
@@ -156,11 +174,11 @@ def stop_windows(room, meta):
 
 def cmd_emotes(a):
     import emotes
+    codes = emotes.load_index(emotes.cache_dir())
     idx = emotes.read_index(emotes.cache_dir())
     names = dict.fromkeys(emotes.EXTRA, "extra")
     names.update((c, n) for n in emotes.PROVIDERS for c in idx["providers"].get(n, {}))
     names.update(dict.fromkeys(emotes.TWITCH, "twitch"))
-    codes = emotes.load_index(emotes.cache_dir())
     for code in sorted(codes, key=str.lower):
         if a.grep.lower() in code.lower():
             zw = "\tzero-width" if codes[code][1] else ""
@@ -213,6 +231,10 @@ def main():
     s.add_argument("--room", required=True)
     s.add_argument("--as", dest="sender", required=True)
     s.add_argument("--wait", type=float, default=0)
+    s = sub.add_parser("watch", help="alert the manager to boss messages, mentions and room end")
+    s.add_argument("--room", required=True)
+    s.add_argument("--idle", action="append", default=[], metavar="NAME", help="also watch this idle worker (repeatable)")
+    s.add_argument("--wait", type=float, default=5, help="seconds to wait, at most 600")
     for name in ("claim", "release"):
         s = sub.add_parser(name, help="first come owns a task, others are refused" if name == "claim" else None)
         s.add_argument("--room", required=True)

@@ -17,6 +17,7 @@ PATH = re.compile(rf"({FILE}|(?:[\w.-]+/)+[\w.-]+){LINES}")
 IDENT = re.compile(r"(?:\w+\.)*([A-Za-z_]\w*)(?:\(\))?")
 QUOTED = r"\"(?:\\.|[^\"\\])*\"?|'[^']*'?"
 WORD = re.compile(rf"(?:{QUOTED}|[^\s\"'])+|\s+")
+MAX_PREVIEW_BYTES = 1024 * 1024
 ROWS, WIDE, STAT, PATCH = 12, 120, 16, 400
 GITHUB = re.compile(r"(?:git@github\.com:|(?:https|ssh)://(?:[^@/]+@)?github\.com/)([\w.-]+)/([\w.-]+?)(?:\.git)?/?")
 KEYWORDS = ("and as assert async await break case catch class const continue def del elif else enum except export "
@@ -191,12 +192,7 @@ def wrap(segments, measure, width):
 
 
 def toplevel(cwd):
-    try:
-        r = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                           timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        return cwd
-    return r.stdout.strip() if r.returncode == 0 else cwd
+    return (git(cwd, "rev-parse", "--show-toplevel") or "").rstrip("\n") or None
 
 
 def record(d, cwd):
@@ -206,16 +202,16 @@ def record(d, cwd):
 def project(d):
     try:
         p = Path(json.loads((d / "project.json").read_text())["dir"])
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError):
         return None
-    return p if p.is_dir() else None
+    return p if p.is_dir() and toplevel(p) else None
 
 
 def git(project, *args):
     try:
-        r = subprocess.run(["git", "-C", str(project), *args], capture_output=True, text=True, errors="replace",
+        r = subprocess.run(["git", "-C", str(project), *args], capture_output=True, text=True, errors="strict" if "-z" in args else "replace",
                            timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 else None
 
@@ -245,19 +241,29 @@ def patch(project, sha, n=PATCH):
 
 
 def find(project, path):
-    p = inside(project, path)
-    if p:
-        return p.relative_to(project.resolve()).as_posix()
+    if ".." in Path(path).parts:
+        return None
     hits = (git(project, "ls-files", "-z", "--", f":(glob)**/{path}") or "").split("\0")
     hits = sorted((h for h in hits if h), key=lambda h: (len(h), h))
     return hits[0] if hits else None
 
 
-def view(project, rel, a, b):
-    lines = (project / rel).read_text(errors="replace").splitlines()
+def view(project, kind, rel, a, b):
+    path = inside(project, rel)
+    # A tracked symlink can point at an untracked file.
+    if not path or path != project.resolve() / rel:
+        return None
+    with path.open("rb") as f:
+        data = f.read(MAX_PREVIEW_BYTES + 1)
+    if len(data) > MAX_PREVIEW_BYTES or b"\0" in data:
+        return None
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return None
     start, end = span(len(lines), a, b)
     rows = [(str(n), clip(lines[n - 1], WIDE), a <= n <= b) for n in range(start, end + 1)]
-    return f"{rel}:{a}" if a else rel, rows
+    return kind, f"{rel}:{a}" if a else rel, rows, path
 
 
 def lookup(project, refs):
@@ -265,19 +271,20 @@ def lookup(project, refs):
     for ref in refs:
         if ref[0] == "file":
             rel = find(project, ref[1])
-            path = rel and inside(project, rel)
-            if path:
-                return "file", *view(project, rel, ref[2], ref[3]), path
+            if rel:
+                return view(project, "file", rel, ref[2], ref[3])
         elif ref[0] == "commit":
             sha = (git(project, "rev-parse", "--verify", "-q", f"{ref[1]}^{{commit}}") or "").strip()
             if not sha:
                 continue
             out = git(project, "show", "--stat", "--date=short", "--format=%h %an %ad%n%s", sha) or ""
             lines = [clip(line, WIDE) for line in out.splitlines() if line.strip()][:STAT]
+            if not lines:
+                continue
             return "commit", lines[0], [("", line, i == 0) for i, line in enumerate(lines[1:])], sha
         else:
-            out = git(project, "grep", "-n", "-I", "-w", "-E", f"(def|class) {ref[1]}")
+            out = git(project, "grep", "-z", "-o", "-n", "-I", "-w", "-E", f"(def|class) {ref[1]}")
             if out:
-                rel, n, _ = out.splitlines()[0].split(":", 2)
-                return "def", *view(project, rel, int(n), int(n)), inside(project, rel)
+                rel, n, _ = out.split("\0", 2)
+                return view(project, "def", rel, int(n), int(n))
     return None

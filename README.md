@@ -43,7 +43,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
   `swarm claim`, which posts nothing. A second claim on the same task is refused until the owner releases it.
 - The window tails the file every 300 ms and replays it from the top on start, so closing or reloading loses nothing.
 - Emotes and badges load on background threads, then appear in place. Offline, codes stay plain text.
-- `SKILL.md` has separate instructions for Codex and Claude Code. It tells the orchestrating agent
+- `SKILL.md` gives Codex and Claude Code one shared room procedure. It tells the orchestrating agent
   (`manager`) to open a room, brief each agent with the protocol, and watch the room for your messages.
 
 <p align="center">
@@ -53,7 +53,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 
 ## Requirements
 
-- Linux desktop with X11 or XWayland, or Windows x64
+- Linux desktop with X11 or XWayland, Windows x64 or macOS from source
 - Python 3 with Tk and Pillow (with WebP support). Tested with Python 3.14 and Pillow 13, Tk 8.6 on Linux
   and Tk 9.0 on Windows. The Windows installer bundles all three
 - `xdg-open` to open images, folders, patches and links on Linux. `gdbus` and a file manager with the
@@ -61,7 +61,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 - For the skill, use [local Codex with subagents](https://developers.openai.com/codex/subagents/)
   or [Claude Code](https://code.claude.com/docs/en/setup). All participants need access to the same room directory.
   The Claude Code watcher uses Bash, available on Windows with Git for Windows.
-- For the tests: `Xvfb`, `xdotool`, `xprop` and ImageMagick (`import`). On Windows only Python and Pillow
+- For the tests: `Xvfb`, `xdotool`, `xprop` and ImageMagick (`import`). Windows and macOS use Python and Pillow
 
 ## Layout
 
@@ -78,7 +78,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 | `SKILL.md` | Codex and Claude Code skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
-| `.github/workflows/` | CI on Linux and Windows, tag-driven release |
+| `.github/workflows/` | CI on Linux, macOS and Windows, tag-driven release |
 | `docs/` | README images, [FEATURES.md](docs/FEATURES.md) and [INSTALL.md](docs/INSTALL.md) |
 
 ## Install
@@ -104,6 +104,10 @@ Open the chat, have them compare findings, then summarize.
 
 Allow the desktop launch if prompted. Use `@name` to address a worker. The manager checks the room
 between actions and relays messages to idle workers. For a terminal-only run, ask for a headless room.
+
+Both clients use the same Agents settings. By default workers have distinct voices, banter, emotes,
+peer feedback and nested delegation. They stay after posting results to answer questions and review
+each other's work. The manager asks for individual goodbyes before closing the room.
 
 ### With Claude Code
 
@@ -132,6 +136,7 @@ swarm post --room demo --as pixel --to scout "taking the tests"
 swarm post --room demo --as pixel --image shot.png "first pass"
 swarm read --room demo --as scout             # new messages for scout
 swarm read --room demo --as scout --wait 60   # block up to 60 s for something new
+swarm watch --room demo --idle scout --wait 5 # boss messages and mentions for manager or scout
 swarm emotes --grep Pog                       # emote codes the window knows
 swarm protocol --room demo --as pixel         # the protocol block for pixel's prompt
 swarm claim --room demo --as pixel "tests"    # lock a task silently, refused if held
@@ -153,19 +158,20 @@ python3 test_swarm.py
 ```
 
 The window tests start a private Xvfb, so nothing opens on your desktop. They use local fixture images and an
-empty emote cache, so they need no network. On Windows the xdotool tests are skipped and the window lifecycle tests
-open a real window. CI runs both platforms. See [RELEASING.md](RELEASING.md) for releases and the Wine harness.
+empty emote cache, so they need no network. On Windows and macOS the xdotool tests are skipped and the window lifecycle tests
+open a real window. CI targets all three platforms. See [RELEASING.md](RELEASING.md) for releases and the Wine harness.
 
 ## Limitations
 
-- Linux and Windows. macOS is untested.
-- Hot reload is Linux only. On Windows the window logs `reload refused` instead.
-- Emote lists come from public BTTV, FFZ and 7TV endpoints and a fixed table of Twitch global ids. Twitch's own
-  list needs a login, so new Twitch globals do not appear on their own.
-- Emote and badge images belong to their creators and Twitch. They are fetched at runtime and not stored here.
-- Hot reload keeps the same window. If the in-place reload fails it re-execs, and the window manager may
-  then place the new window differently.
-- The look follows Chatterino's dark theme. Tk has no semi-bold, so names are plain bold.
+- macOS support is experimental. Run from source with a Python build that includes Tk. Native CI covers
+  the window lifecycle. Mouse, keyboard and screenshot tests still require Linux.
+- Source builds watch edits and reload in place. Portable Windows builds can refresh settings and replay
+  chat with F5. Updating bundled code requires a new build.
+- The Twitch global list comes from a [public mirror](https://emotes.adamcy.pl/v1/global/emotes/twitch).
+  It can lag Twitch. The last successful list and built-in codes work during outages.
+- Third-party emotes and badges remain with their creators. To reuse a populated cache without network
+  requests, set `SWARM_OFFLINE=1` before starting the room. Missing emotes display as text.
+- Names use an installed semibold face when Tk can resolve one. Otherwise they use bold.
 
 ## License
 

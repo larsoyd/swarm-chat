@@ -18,7 +18,7 @@ Before 1.0.0, a MINOR bump may also break things. The changelog says so when it 
 | --- | --- | --- |
 | Linux, X11 or XWayland | Supported | CI on `ubuntu-latest`, full suite on a private Xvfb |
 | Windows x64 | Supported | CI on `windows-latest` (Windows Server 2025): suite from source, suite against the frozen exe, silent install and uninstall |
-| macOS | Not supported | Untested |
+| macOS | Experimental, from source | CI on `macos-latest` with native Tk, excluding X11 tests |
 
 Python 3.14 is what CI runs. The source runs on any Python 3 with Tk and Pillow. The Windows installer
 bundles its own Python, Tk and Pillow.
@@ -84,3 +84,41 @@ packaging/windows/test-under-wine.sh /path/to/workdir /path/to/python-3.14.x-amd
 ```
 
 Wine is a smoke test. The `windows-latest` CI job is the real check.
+
+### Code hover regression checks
+
+Python 3.14.10 and Git 2.56.1 passed all 31 checks below. The v0.2.0 lookup code failed the new
+private path, non-repository, binary, size and worker recovery cases.
+
+```sh
+timeout 40 python -m unittest test_swarm.TestHover test_swarm.TestCli.test_start_records_project_dir
+```
+
+The two window checks also passed on private Xvfb displays outside the sandbox.
+
+```sh
+ulimit -c 0 || exit 1
+timeout 90 env -u DISPLAY -u WAYLAND_DISPLAY PULSE_SERVER=unix:/nonexistent/swarm KDE_DEBUG=1 \
+  python -m unittest -f test_swarm.TestWindow.test_code_style_and_hover \
+  test_swarm.TestWindow.test_click_shows_files_and_opens_commits
+```
+
+## Reload and offline checks
+
+Run these from a source checkout on Linux with Xvfb and xdotool installed.
+
+```sh
+python3 test_swarm.py TestWindow.test_reload_recovers_failed_build_with_draft TestWindow.test_bundled_refresh_ignores_adjacent_source TestEmotes.test_offline_uses_stale_index_and_cached_images_only
+```
+
+Python 3.14.10 with Tk 8.6.16 passed these checks. The first injects a widget construction
+failure, restores the source and sends the draft after typing at the saved cursor.
+The second simulates a bundled interpreter. Check F5 and settings in the actual Windows
+executable separately. The third uses a stale cache and rejects any fetch attempt.
+
+## Room protocol checks
+
+Run `python3 test_swarm.py TestProtocol TestCli.test_watch_routes_attention_without_consuming_manager_reads TestCli.test_watch_waits_past_chatter_for_boss`.
+On Linux with Python 3.14.10 these checks passed. The two installed clients produced identical
+protocols for the same room and callsign. For a live check, address an idle worker, then ask the manager
+to finish. Check that the worker answers once and each active worker signs off before the manager closes.
