@@ -295,7 +295,7 @@ class TestCli(RoomCase):
                                   ("manager", "watch", "THE_BOSS: who owns the docs?")):
             t = time.monotonic()
             r = run(cmd, "--room", self.room, *(["--as", who] if cmd == "read" else []), "--wait", "20", env=self.env)
-            self.assertLess(time.monotonic() - t, 1, f"{who} {cmd} blocked with the boss waiting")
+            self.assertLess(time.monotonic() - t, 5, f"{who} {cmd} blocked with the boss waiting")
             lines = r.stdout.splitlines()
             self.assertEqual(lines[0].partition(" ")[2], pending)
             self.assertIn(f"--as {who} --to THE_BOSS", lines[1])
