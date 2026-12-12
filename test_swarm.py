@@ -2389,13 +2389,13 @@ class TestWindow(unittest.TestCase):
         self.click_rows([0], 2)
         room = Path(self.root, "g")
         self.assertEqual(captured.read_text().splitlines(),
-                         [f"https://github.com/own/proj/commit/{pushed}", str(room / f"commit-{local[:7]}.txt"),
-                          str(room / f"commit-{pushed[:7]}.txt")])
-        self.assertIn(f"[chat] open kind=commit sha={local} why=not on origin file={room}/commit-{local[:7]}.txt",
+                         [f"https://github.com/own/proj/commit/{pushed}", str(room / f"commit-{local[:7]}.patch"),
+                          str(room / f"commit-{pushed[:7]}.patch")])
+        self.assertIn(f"[chat] open kind=commit sha={local} why=not on origin file={room}/commit-{local[:7]}.patch",
                       self.wlog())
-        self.assertIn(f"[chat] open kind=commit sha={pushed} why=no github origin file={room}/commit-{pushed[:7]}.txt",
+        self.assertIn(f"[chat] open kind=commit sha={pushed} why=no github origin file={room}/commit-{pushed[:7]}.patch",
                       self.wlog())
-        text = (room / f"commit-{local[:7]}.txt").read_text().splitlines()
+        text = (room / f"commit-{local[:7]}.patch").read_text().splitlines()
         self.assertTrue(text[0].startswith(f"commit {local}"), text[0])
         self.assertIn("+++ b/src/lex.py", text)
         self.assertEqual(len(text), 401, "capped with a note")

@@ -934,7 +934,7 @@ class Chat:
             log(f"open kind=commit sha={sha} url={url}")
             self.open(url)
             return
-        path = self.dir / f"commit-{sha[:7]}.txt"
+        path = self.dir / f"commit-{sha[:7]}.patch"
         path.write_text(hover.patch(self.project, sha))
         log(f"open kind=commit sha={sha} why={'not on origin' if url else 'no github origin'} file={path}")
         self.open(str(path))
