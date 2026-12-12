@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ast
 import json
 import os
 import re
@@ -1195,6 +1196,21 @@ class TestSpin(unittest.TestCase):
         self.assertEqual(chat.spin("max_subagents"), {"from_": 1, "to": 8, "increment": 1})
 
 
+class TestReloadOrder(unittest.TestCase):
+    def test_each_source_comes_after_the_sources_it_imports(self):
+        import chat
+        files = list(chat.sources())
+        late = []
+        for i, f in enumerate(files):
+            later = {g.stem for g in files[i + 1:]}
+            for node in ast.walk(ast.parse(f.read_text())):
+                if isinstance(node, ast.Import):
+                    late += [(f.stem, a.name) for a in node.names if a.name in later]
+                elif isinstance(node, ast.ImportFrom) and node.module in later:
+                    late.append((f.stem, node.module))
+        self.assertEqual(late, [], "module imports one reloaded after it")
+
+
 CHOICE_DIALOG = """\
 import json, sys, tkinter as tk, types
 import chat, settings
@@ -2378,6 +2394,29 @@ class TestWindow(unittest.TestCase):
         self.assertIn("[chat] reloaded file=F5", self.wlog())
         self.assertEqual(chat_pid(meta["pgid"]), pid)
         self.assertNotIn("Traceback", self.wlog())
+
+    def test_hot_reload_runs_a_new_setting_read_at_import(self):
+        skill = Path(self.root, "skill")
+        shutil.copytree(HERE, skill, ignore=shutil.ignore_patterns("__pycache__"))
+        r = subprocess.run([str(skill / "swarm"), "start", "--room", "g"], capture_output=True, text=True,
+                           env=self.env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        pgid = json.loads(Path(self.root, "g", "window.json").read_text())["pgid"]
+        wait_for(lambda: "[chat] ready" in self.wlog(), 15, "first ready")
+        pid = chat_pid(pgid)
+        conf = skill / "settings.py"
+        conf.write_text(conf.read_text().replace(
+            "SPEC = {\n", 'SPEC = {\n    "zz_new": (7, "Chat", "A setting added by an update"),\n', 1))
+        lib = skill / "swarmlib.py"
+        lib.write_text(lib.read_text().replace(
+            'BOSS_NAME = settings.load()["boss_name"]\n',
+            'BOSS_NAME = settings.load()["boss_name"]\nZZ_NEW = settings.load()["zz_new"]\n', 1))
+        wait_for(lambda: "[chat] reloaded" in self.wlog() or "reload refused" in self.wlog(), 15, "reload outcome")
+        log = self.wlog()
+        self.assertNotIn("reload refused", log)
+        self.assertIn("[chat] reloaded", log)
+        self.assertEqual(chat_pid(pgid), pid, "same pid after reload")
+        self.assertNotIn("Traceback", log)
 
     def reload_by_f5(self, n):
         wid = window_ids(self.x.display, "swarm: g")[0]
