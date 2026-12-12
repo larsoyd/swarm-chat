@@ -2853,6 +2853,9 @@ class TestWindow(unittest.TestCase):
         self.type("z")
         click(boss)
         click(mention)
+        x, y = centre(ada)
+        subprocess.run(["xdotool", "mousemove", "--sync", str(x + 200), str(y), "mousedown", "1", "mousemove",
+                        "--sync", str(x), str(y), "mouseup", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
         time.sleep(0.3)
         self.sent("z", 5)
         self.assertEqual(self.wlog().count("[chat] click name="), 3, "own boss line and mentions do nothing")

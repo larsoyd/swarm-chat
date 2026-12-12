@@ -560,7 +560,7 @@ class Chat:
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
         self.text.tag_bind("ref", "<Button-1>", self.clicked)
-        self.text.bind("<Button-1>", self.named, add="+")
+        self.text.bind("<ButtonRelease-1>", self.named, add="+")
         self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
         for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
             self.text.bind(seq, lambda _e: self.hover.hide("scroll"), add="+")
@@ -1138,8 +1138,9 @@ class Chat:
         return None if "at" in tags or who == lib.BOSS else who
 
     def named(self, e):
+        # a drag that selects text starting on a name is not a click
         who = self.speaker(self.under(e)[1])
-        if not who:
+        if not who or self.text.tag_ranges("sel"):
             return
         before = self.entry.get("1.0", "insert")
         self.entry.insert("insert", f"{' ' if before and not before[-1].isspace() else ''}@{lib.label(who)} ")
