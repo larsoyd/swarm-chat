@@ -666,33 +666,35 @@ class Low:
 class TestDelay(unittest.TestCase):
     def setUp(self):
         import chat
-        self.schedule = chat.schedule
+        self.show_at = chat.show_at
+
+    def burst(self, lines, rng):
+        # chained the way the window chains it, each show time feeds the next call
+        out, last = [], 0.0
+        for at, length in lines:
+            last = self.show_at(at, length, last, rng, 0.3, 2.0)
+            out.append(last)
+        return out
 
     def test_delay_grows_with_length_inside_bounds(self):
-        times = [self.schedule([(0, n, False)], Low(), 0.3, 2.0)[0] for n in (0, 200, 400, 5000)]
+        times = [self.show_at(0, n, 0.0, Low(), 0.3, 2.0) for n in (0, 200, 400, 5000)]
         self.assertEqual([round(t, 3) for t in times], [0.3, 0.725, 1.15, 2.0])
 
     def test_burst_is_staggered_in_order_within_bounds(self):
         import random
+        lines = [(0, 40), (0.01, 300), (0.02, 5), (0.03, 120)]
         for seed in range(50):
-            lines = [(0, 40, False), (0.01, 300, False), (0.02, 5, False), (0.03, 120, False)]
-            got = self.schedule(lines, random.Random(seed), 0.3, 2.0)
+            got = self.burst(lines, random.Random(seed))
             self.assertEqual(got, sorted(got), f"seed {seed} keeps order")
-            for (at, _, _), t in zip(lines, got):
+            for (at, _), t in zip(lines, got):
                 self.assertTrue(at + 0.3 <= t <= at + 2.0, f"seed {seed} delay {t - at:.3f}")
-        got = self.schedule([(0, 0, False)] * 3, Low(), 0.3, 2.0)
-        self.assertEqual([round(t, 3) for t in got], [0.3, 0.45, 0.6], "a burst never lands at once")
-        got = self.schedule([(0, 400, False)] * 8, Low(), 0.3, 2.0)
-        self.assertEqual([round(t, 3) for t in got], [1.15, 1.3, 1.45, 1.6, 1.75, 1.9, 2.0, 2.0],
-                         "a long burst stops at the cap")
+        self.assertEqual([round(t, 3) for t in self.burst([(0, 0)] * 3, Low())], [0.3, 0.45, 0.6],
+                         "a burst never lands at once")
+        self.assertEqual([round(t, 3) for t in self.burst([(0, 400)] * 8, Low())],
+                         [1.15, 1.3, 1.45, 1.6, 1.75, 1.9, 2.0, 2.0], "a long burst stops at the cap")
 
-    def test_instant_lines_show_now_and_pull_earlier_ones(self):
-        got = self.schedule([(0, 100, False), (0.1, 50, True), (0.2, 0, False)], Low(), 0.3, 2.0)
-        self.assertEqual([round(t, 3) for t in got], [0.1, 0.1, 0.5])
-
-    def test_later_lines_wait_for_the_last_shown(self):
-        got = self.schedule([(1.0, 0, False)], Low(), 0.3, 2.0, last=1.2)
-        self.assertEqual([round(t, 3) for t in got], [1.35])
+    def test_later_line_waits_for_the_last_shown(self):
+        self.assertEqual(round(self.show_at(1.0, 0, 1.2, Low(), 0.3, 2.0), 3), 1.35)
 
 
 class TestWaitReady(unittest.TestCase):
@@ -2326,11 +2328,15 @@ class TestWindow(unittest.TestCase):
         self.assertLess(waits[0], waits[1], "a burst is staggered")
         delays = [int(l.split("ms=")[1].split()[0]) for l in self.wlog().splitlines() if "[chat] delay " in l]
         self.assertTrue(len(delays) == 3 and all(300 <= d <= 2000 for d in delays), delays)
+        self.post("dee", "still typing when the boss speaks")
+        self.post("eve", "me too, a longer line that would wait the longest")
         sent = time.monotonic()
         self.post("boss", "now please")
-        seen = self.shown_times(["THE_BOSS"], 5)
+        seen = self.shown_times(["dee", "eve", "THE_BOSS"], 5)
         self.assertLess(seen["THE_BOSS"][0] - sent, 0.3 + 0.3, "the boss shows at the next poll")
-        self.assertEqual(self.wlog().count("[chat] delay "), 3, "the boss line never waits")
+        self.assertEqual(sorted(seen, key=lambda n: seen[n][1]), ["dee", "eve", "THE_BOSS"],
+                         f"waiting lines go out before the boss, in arrival order {seen}")
+        self.assertEqual(self.wlog().count("[chat] delay "), 5, "the boss line never waits")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_mention_hover_fits_a_narrow_window(self):

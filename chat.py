@@ -50,18 +50,10 @@ def clock(ts):
     return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} "
 
 
-def schedule(lines, rng, lo, hi, last=0.0):
-    # typing delay by length, in order, staggered, and an instant line pulls earlier ones forward
-    out = []
-    for at, length, instant in lines:
-        if instant:
-            out = [min(t, at) for t in out]
-            last = at
-        else:
-            typed = at + min(hi, rng.uniform(lo, lo + (hi - lo) / 4) + (hi - lo) * length / 800)
-            last = max(last, min(at + hi, max(typed, last + rng.uniform(lo / 2, lo))))
-        out.append(last)
-    return out
+def show_at(at, length, last, rng, lo, hi):
+    # typing delay that grows with length, after the last shown line, staggered, never past at + hi
+    typed = at + min(hi, rng.uniform(lo, lo + (hi - lo) / 4) + (hi - lo) * length / 800)
+    return min(at + hi, max(typed, last + rng.uniform(lo / 2, lo)))
 
 
 def icons():
@@ -1117,8 +1109,7 @@ class Chat:
             self.last = now
             return
         lo = cfg["chat_delay_min_ms"] / 1000
-        t = schedule([(now, len(m["text"]), False)], self.rng, lo, max(lo, cfg["chat_delay_max_ms"] / 1000),
-                     self.last)[0]
+        t = show_at(now, len(m["text"]), self.last, self.rng, lo, max(lo, cfg["chat_delay_max_ms"] / 1000))
         self.last = t
         self.waiting.append((t, m))
         log(f"delay from={lib.label(m['from'])} ms={(t - now) * 1000:.0f} waiting={len(self.waiting)}")
