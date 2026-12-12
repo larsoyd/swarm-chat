@@ -9,12 +9,13 @@ FILE = r"(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7}"
 LINES = r"(?::(\d+)(?:-(\d+))?)?"
 # a bare hash needs a letter and a digit so plain numbers and words stay text
 HASH = r"(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}"
-# a bare hash or file ref followed by a call is code, not a ref
-BARE = re.compile(rf"(?<![\w/.:-])(?:({FILE}){LINES}|({HASH}))(?![\w/(-])")
-NAME = re.compile(r"(?<![\w/.:@-])(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)(?:\(\))?(?![\w/@-]|\.\w)")
+CALL = r"(?:\((?:\w+(?:, ?\w+)*)?\))?"
+# a bare hash or file ref followed by a call is code, not a ref, and a hash may end a range like a..b
+BARE = re.compile(rf"(?:(?<![\w/.:-])({FILE}){LINES}|(?:(?<![\w/.:-])|(?<=\.\.))({HASH}))(?![\w/(-])")
+NAME = re.compile(rf"(?<![\w/.:@-])(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*){CALL}(?![\w/@-]|\.\w)")
 URL = re.compile(r"\w+://\S+|www\.\S+")
 PATH = re.compile(rf"({FILE}|(?:[\w.-]+/)+[\w.-]+){LINES}")
-IDENT = re.compile(r"(?:\w+\.)*([A-Za-z_]\w*)(?:\(\))?")
+IDENT = re.compile(rf"(?:\w+\.)*([A-Za-z_]\w*){CALL}")
 QUOTED = r"\"(?:\\.|[^\"\\])*\"?|'[^']*'?"
 WORD = re.compile(rf"(?:{QUOTED}|[^\s\"'])+|\s+")
 MAX_PREVIEW_BYTES = 1024 * 1024
@@ -40,8 +41,9 @@ def bare_refs(text):
 
 
 def code_shaped(name):
-    # a call, a dotted name or snake case, never an abbreviation like e.g
-    return (name.endswith("()") or "_" in name.strip("_") or "." in name) and not re.fullmatch(r"(?:\w\.)+\w", name)
+    # a call, a dotted name or snake case, never an abbreviation like e.g or a plural like file(s)
+    return ((name.endswith(")") or "_" in name.strip("_") or "." in name)
+            and not re.fullmatch(r"(?:\w\.)+\w|\w+\(e?s\)", name))
 
 
 def bare_names(text, codes, cap):
@@ -56,7 +58,7 @@ def bare_names(text, codes, cap):
 
 
 def name_ref(name):
-    return "ident", name.removesuffix("()").rpartition(".")[2]
+    return "ident", IDENT.fullmatch(name)[1]
 
 
 def candidates(code):

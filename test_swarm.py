@@ -1096,14 +1096,25 @@ class TestHover(unittest.TestCase):
         self.assertEqual(self.bare("abc123 is short, abcdef12345678901234567890123456789012345 too long"), [])
         self.assertEqual(self.bare("call hover.lookup() and abc1234f()"), [], "a call is a name, not a file or hash")
 
+    def test_bare_refs_find_both_ends_of_a_range(self):
+        self.assertEqual(self.bare("runs 49ba09d..1b7c40a"), [("49ba09d", ("commit", "49ba09d")),
+                                                             ("1b7c40a", ("commit", "1b7c40a"))])
+
     def test_bare_names_are_code_shaped(self):
         got = self.h.bare_names("run test_click_commit_opens, then wait_ready. call tokenize() and hover.lookup() "
                                 "on lexer.tokenize or wait_ready again", set(), 6)
         self.assertEqual(got, ["test_click_commit_opens", "wait_ready", "tokenize()", "hover.lookup()", "lexer.tokenize"])
 
+    def test_bare_names_take_calls_with_arguments(self):
+        got = self.h.bare_names("use type(self), then await_ready(n) or self.post(who, text)", set(), 6)
+        self.assertEqual(got, ["type(self)", "await_ready(n)", "self.post(who, text)"])
+        self.assertEqual(self.h.name_ref("self.post(who, text)"), ("ident", "post"))
+
     def test_bare_names_skip_words_urls_emotes_and_mentions(self):
         names = self.h.bare_names
         self.assertEqual(names("the parser fails on tokenize and Lexer, e.g. i.e. v1.2, _ and __init__", set(), 6), [])
+        self.assertEqual(names("check the file(s) and match(es)", set(), 6), [], "a plural is prose, not a call")
+        self.assertEqual(names("a note(a long aside, with commas)", set(), 6), [], "arguments are names, not prose")
         self.assertEqual(names("https://x.org/a?q=foo_bar www.foo_bar.org @wait_ready peepo_happy", {"peepo_happy"}, 6),
                          [])
 
@@ -1122,6 +1133,7 @@ class TestHover(unittest.TestCase):
         self.assertEqual(c("emotes.fit"), [("file", "emotes.fit", 0, 0), ("ident", "fit")])
         self.assertEqual(c("abc1234"), [("commit", "abc1234"), ("ident", "abc1234")])
         self.assertEqual(c("tokenize()"), [("ident", "tokenize")])
+        self.assertEqual(c("await_ready(n)"), [("ident", "await_ready")])
         self.assertEqual(c("src/Makefile"), [("file", "src/Makefile", 0, 0)])
         self.assertEqual(c("git grep -n"), [])
 
