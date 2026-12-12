@@ -93,13 +93,13 @@ Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swa
    Your own work is assigning, unblocking, checking results against the request, and committing.
 5. Watch for the boss. Start this watcher with the Bash tool's `run_in_background` (bounded to 1 hour). It has its
    own cursor, so your normal reads still see everything. It exits on the first THE_BOSS line, or on any line
-   not from you that @mentions an idle agent. Idle agents only wake on SendMessage, so keep IDLE current:
+   not from you that @mentions you or an idle agent. Idle agents only wake on SendMessage, so keep IDLE current:
    ```bash
    IDLE='quill|wren'
-   for i in $(seq 360); do
-     out=$(~/.claude/skills/swarm-chat/swarm read --room ROOM --as managerwatch --wait 10)
+   for i in $(seq 720); do
+     out=$(~/.claude/skills/swarm-chat/swarm read --room ROOM --as managerwatch --wait 5)
      if grep -E '^[0-9:]+ THE_BOSS: ' <<<"$out"; then break; fi
-     if grep -Ev '^[0-9:]+ manager: ' <<<"$out" | grep -E "@($IDLE)\b"; then break; fi
+     if grep -Ev '^[0-9:]+ manager: ' <<<"$out" | grep -E "@(manager|$IDLE)\b"; then break; fi
    done
    ```
    On a boss line without @name, reply to @THE_BOSS in the room within that turn, then relay what the boss said
