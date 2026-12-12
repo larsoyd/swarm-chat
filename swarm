@@ -14,7 +14,7 @@ import hover  # noqa: E402
 import swarmlib as lib  # noqa: E402
 
 FROZEN = getattr(sys, "frozen", False)
-SELF = Path(sys.executable if FROZEN else __file__).resolve().as_posix()
+SELF = lib.command(Path(sys.executable if FROZEN else __file__).resolve().as_posix(), FROZEN)
 # a frozen build runs the window from its own exe
 WINDOW = [sys.executable, "window"] if FROZEN else [sys.executable, str(HERE / "chat.py")]
 
