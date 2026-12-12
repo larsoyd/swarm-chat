@@ -481,7 +481,7 @@ class Options:
 
 
 class Chat:
-    def __init__(self, a, root=None, size=None):
+    def __init__(self, a, root=None, size=None, deadline=None):
         self.a, self.dir, self.room, self.poll = a, Path(a.dir), a.room, a.poll_ms
         self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, {}, 0, []
         self.ready, self.cfg = False, settings.load()
@@ -490,6 +490,8 @@ class Chat:
         self.rng = random.Random(os.environ.get("SWARM_DELAY_SEED"))
         self.starts, self.pictures, self.claimed = [], {}, None
         self.base, self.size = a.font_size, size or a.font_size
+        # max hours count from the first start, a reload does not restart the clock
+        self.deadline = deadline or time.monotonic() + a.max_hours * 3600
         # a hot reload keeps the root, a new x window would open on whichever monitor holds the mouse
         if root is None:
             root = tk.Tk(className="swarm-chat")
@@ -543,7 +545,7 @@ class Chat:
         log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)} "
             f"config={settings.path()}")
         log(f"project dir={self.project}")
-        root.after(int(a.max_hours * 3600 * 1000), root.destroy)
+        root.after(max(0, int((self.deadline - time.monotonic()) * 1000)), root.destroy)
         root.after(0, self.tick)
         root.after(20, self.animate)
         self.mtimes, self.pending = sources(), None
@@ -809,7 +811,7 @@ class Chat:
                 importlib.reload(m)
             fresh = importlib.reload(sys.modules["chat"]) if "chat" in sys.modules else importlib.import_module("chat")
             self.teardown()
-            fresh.Chat(a, self.tk, self.size)
+            fresh.Chat(a, self.tk, self.size, self.deadline)
             # the old chat's photos and fonts go once this frame lets go of it, not at some later collection
             self.tk.after_idle(gc.collect)
         except Exception as e:
