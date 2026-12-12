@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ast
 import json
 import os
 import re
@@ -1193,6 +1194,21 @@ class TestSpin(unittest.TestCase):
         self.assertEqual(chat.spin("temperature"), {"from_": 0.0, "to": 1.0, "increment": 0.1})
         self.assertEqual(chat.spin("emote_every"), {"from_": 1, "to": 20, "increment": 1})
         self.assertEqual(chat.spin("max_subagents"), {"from_": 1, "to": 8, "increment": 1})
+
+
+class TestReloadOrder(unittest.TestCase):
+    def test_each_source_comes_after_the_sources_it_imports(self):
+        import chat
+        files = list(chat.sources())
+        late = []
+        for i, f in enumerate(files):
+            later = {g.stem for g in files[i + 1:]}
+            for node in ast.walk(ast.parse(f.read_text())):
+                if isinstance(node, ast.Import):
+                    late += [(f.stem, a.name) for a in node.names if a.name in later]
+                elif isinstance(node, ast.ImportFrom) and node.module in later:
+                    late.append((f.stem, node.module))
+        self.assertEqual(late, [], "module imports one reloaded after it")
 
 
 CHOICE_DIALOG = """\
