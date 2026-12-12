@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import bisect
+import importlib
 import json
 import math
 import os
@@ -16,7 +17,9 @@ import tkinter.font as tkfont
 from tkinter import ttk
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = str(Path(__file__).resolve().parent)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 import emotes  # noqa: E402
 import hover  # noqa: E402
 import settings  # noqa: E402
@@ -106,12 +109,14 @@ class Emotes:
         threading.Thread(target=self.refresh, daemon=True).start()
         threading.Thread(target=self.work, daemon=True).start()
 
+    def stop(self):
+        self.jobs.put(None)
+
     def refresh(self):
         self.done.put(("index", emotes.load_index(self.dir)))
 
     def work(self):
-        while True:
-            key, urls, height, gen = self.jobs.get()
+        for key, urls, height, gen in iter(self.jobs.get, None):
             t = time.monotonic()
             try:
                 if key[0].startswith("thumb:"):
@@ -266,8 +271,7 @@ class Lookups:
         threading.Thread(target=self.work, daemon=True).start()
 
     def work(self):
-        while True:
-            token, refs = self.jobs.get()
+        for token, refs in iter(self.jobs.get, None):
             t = time.monotonic()
             try:
                 got = hover.lookup(self.project, refs)
@@ -275,6 +279,9 @@ class Lookups:
                 log(f"lookup failed ref={token} err={type(e).__name__}: {e}")
                 got = None
             self.done.put((token, got, time.monotonic() - t))
+
+    def stop(self):
+        self.jobs.put(None)
 
     def request(self, token, refs):
         if token not in self.found:
@@ -300,6 +307,8 @@ class Hover:
     def __init__(self, chat):
         self.chat, self.key, self.job, self.shown, self.at = chat, None, None, False, (0, 0)
         self.top = top = tk.Toplevel(chat.tk, bg=BORDER, padx=1, pady=1)
+        # without its own title a toplevel made after a reload takes the chat title
+        top.title("swarm hover")
         top.overrideredirect(True)
         top.withdraw()
         self.pic = tk.Label(top, bg=ROW, bd=0)
@@ -471,17 +480,20 @@ class Options:
 
 
 class Chat:
-    def __init__(self, a):
-        self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
+    def __init__(self, a, root=None, size=None):
+        self.a, self.dir, self.room, self.poll = a, Path(a.dir), a.room, a.poll_ms
         self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, {}, 0, []
         self.ready, self.cfg = False, settings.load()
         # agent lines that arrived but still wait for their typing delay, seeded so tests repeat
         self.waiting, self.last, self.replayed = [], 0.0, False
         self.rng = random.Random(os.environ.get("SWARM_DELAY_SEED"))
         self.starts, self.pictures, self.claimed = [], {}, None
-        self.size = self.base = a.font_size
-        self.tk = root = tk.Tk(className="swarm-chat")
-        root.geometry(a.geometry or "720x680")
+        self.base, self.size = a.font_size, size or a.font_size
+        # a hot reload keeps the root, a new x window would open on whichever monitor holds the mouse
+        if root is None:
+            root = tk.Tk(className="swarm-chat")
+            root.geometry(a.geometry or "720x680")
+        self.tk, self.globals = root, []
         self.icons = icons()
         root.iconphoto(True, *self.icons)
         log(f"icon badge=clanker-default sizes={','.join(str(i.width()) for i in self.icons)}")
@@ -525,7 +537,7 @@ class Chat:
         self.project = hover.project(self.dir)
         self.lookups = Lookups(self, self.project) if self.project else None
         for seq, step in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0)):
-            root.bind_all(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
+            self.bind_all(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
         self.retitle()
         log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)} "
             f"config={settings.path()}")
@@ -535,8 +547,8 @@ class Chat:
         root.after(20, self.animate)
         self.mtimes, self.pending = sources(), None
         root.after(1000, self.watch)
-        root.bind_all("<F5>", lambda _e: self.reload("F5"))
-        root.bind_all("<Control-comma>", lambda _e: self.options())
+        self.bind_all("<F5>", lambda _e: self.reload("F5"))
+        self.bind_all("<Control-comma>", lambda _e: self.options())
         self.dialog = None
         if a.pin:
             self.pin.set(True)
@@ -764,7 +776,7 @@ class Chat:
         log(f"pin {'on' if self.pin.get() else 'off'}")
 
     def watch(self):
-        # hot reload: a changed source file settles for a second, then must compile before we exec
+        # hot reload: a changed source file settles for a second, then must compile before we reload
         now = sources()
         if now != self.mtimes:
             if now == self.pending:
@@ -786,10 +798,43 @@ class Chat:
             except (SyntaxError, ValueError, OSError) as e:
                 log(f"reload refused file={f.name} err={type(e).__name__}: {e}")
                 return
+        self.tk.after_idle(self.swap, why)
+
+    def swap(self, why):
+        a = argparse.Namespace(**{**vars(self.a), "pin": self.pin.get()})
+        try:
+            mods = [sys.modules[m] for m in ("swarmlib", "emotes", "settings", "hover", "protocol") if m in sys.modules]
+            for m in mods:
+                importlib.reload(m)
+            fresh = importlib.reload(sys.modules["chat"]) if "chat" in sys.modules else importlib.import_module("chat")
+            self.teardown()
+            fresh.Chat(a, self.tk, self.size)
+        except Exception as e:
+            log(f"reload fallback=execv file={why} err={type(e).__name__}: {e}")
+            self.restart(why)
+        log(f"reloaded file={why} pid={os.getpid()} mode=inplace threads={threading.active_count()}")
+
+    def teardown(self):
+        # nothing of this chat may run once the next one owns the root
+        for job in self.tk.tk.splitlist(self.tk.tk.call("after", "info")):
+            self.tk.after_cancel(job)
+        for seq in self.globals:
+            self.tk.unbind_all(seq)
+        for w in self.tk.winfo_children():
+            w.destroy()
+        self.emotes.stop()
+        if self.lookups:
+            self.lookups.stop()
+
+    def restart(self, why):
         argv = strip_args(sys.argv[1:], {"--geometry": 1, "--pin": 0})
         argv += ["--geometry", self.tk.geometry()] + (["--pin"] if self.pin.get() else [])
-        log(f"reloaded file={why} pid={os.getpid()}")
+        log(f"reloaded file={why} pid={os.getpid()} mode=execv")
         os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())] + argv)
+
+    def bind_all(self, seq, fn):
+        self.globals.append(seq)
+        self.tk.bind_all(seq, fn)
 
     def retitle(self):
         n = len(self.agents)

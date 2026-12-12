@@ -1623,10 +1623,8 @@ class TestWindow(unittest.TestCase):
         self.assertIn("[chat] reloaded file=swarmlib.py", log)
         self.assertEqual(log.count("shown ada: before the reload"), 2, "history replayed after reload")
         self.assertEqual(json.loads(Path(self.root, "g", "window.json").read_text()), meta)
-        self.assertEqual(chat_pid(meta["pgid"]), pid, "same pid after execv")
-        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        self.assertIn(b"--pin", args)
-        self.assertIn(b"600x500+40+30", args, args)
+        self.assertEqual(chat_pid(meta["pgid"]), pid, "same pid after reload")
+        self.assertEqual(log.count("[chat] pin on"), 2, "pin carried over the reload")
         wait_for(lambda: window_ids(self.x.display, "swarm: g"), 10, "window back")
         self.assertEqual(len(window_ids(self.x.display, "swarm: g")), 1, "old window must be gone")
         geo = subprocess.run(["xdotool", "getwindowgeometry", window_ids(self.x.display, "swarm: g")[0]],
@@ -1647,6 +1645,61 @@ class TestWindow(unittest.TestCase):
         self.assertIn("[chat] reloaded file=F5", self.wlog())
         self.assertEqual(chat_pid(meta["pgid"]), pid)
         self.assertNotIn("Traceback", self.wlog())
+
+    def reload_by_f5(self, n):
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        subprocess.run(["xdotool", "key", "--window", wid, "F5"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        wait_for(lambda: self.wlog().count("[chat] ready") == n, 10, f"ready number {n} after F5")
+
+    def test_reload_keeps_the_x_window(self):
+        # a new x window would land on whichever monitor holds the mouse
+        self.start()
+        self.post("ada", "before the reload")
+        wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
+        before = window_ids(self.x.display, "swarm: g")
+        subprocess.run(["xdotool", "key", "--window", before[0], "ctrl+plus"], env=dict(os.environ, DISPLAY=self.x.display),
+                       timeout=10)
+        wait_for(lambda: "[chat] zoom size=" in self.wlog(), 5, "zoom in")
+        zoomed = re.findall(r"\[chat\] zoom size=(\d+)", self.wlog())[-1]
+        self.reload_by_f5(2)
+        self.assertEqual(re.findall(r"\[chat\] start room=g font=.* size=(\d+)", self.wlog())[-1], zoomed, "zoom kept")
+        self.assertIn("[chat] reloaded file=F5", self.wlog())
+        self.assertEqual(window_ids(self.x.display, "swarm: g"), before, "same x window after reload")
+        self.assertEqual(self.wlog().count("shown ada: before the reload"), 2, "history replayed after reload")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_reload_drops_removed_key_bindings(self):
+        skill = Path(self.root, "skill")
+        shutil.copytree(HERE, skill, ignore=shutil.ignore_patterns("__pycache__"))
+        r = subprocess.run([str(skill / "swarm"), "start", "--room", "g"], capture_output=True, text=True, env=self.env,
+                           timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wait_for(lambda: "[chat] ready" in self.wlog(), 15, "ready")
+        src = (skill / "chat.py").read_text()
+        line = '        self.bind_all("<Control-comma>", lambda _e: self.options())\n'
+        self.assertEqual(src.count(line), 1)
+        (skill / "chat.py").write_text(src.replace(line, ""))
+        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "ready after the edit reload")
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        subprocess.run(["xdotool", "key", "--window", wid, "ctrl+comma"], env=dict(os.environ, DISPLAY=self.x.display),
+                       timeout=10)
+        time.sleep(1)
+        self.assertNotIn("[chat] options open", self.wlog())
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_reloads_do_not_pile_up_threads(self):
+        self.start()
+        wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
+        pid = chat_pid(self.pgid)
+        tasks = len(os.listdir(f"/proc/{pid}/task"))
+        for n in (2, 3, 4):
+            self.reload_by_f5(n)
+        counts = [int(t) for t in re.findall(r"\[chat\] reloaded file=F5 pid=\d+ mode=inplace threads=(\d+)", self.wlog())]
+        self.assertEqual(len(counts), 3, self.wlog()[-2000:])
+        self.assertLessEqual(counts[-1], counts[0], f"threads per reload {counts}")
+        time.sleep(1)
+        self.assertEqual(chat_pid(self.pgid), pid)
+        self.assertLessEqual(len(os.listdir(f"/proc/{pid}/task")), tasks + 1, "os threads after 3 reloads")
 
     def test_image_rows(self):
         from PIL import Image
