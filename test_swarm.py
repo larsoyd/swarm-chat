@@ -469,6 +469,7 @@ $out = @(foreach ($w in (New-Object -ComObject Shell.Application).Windows()) {
   $p = $null; $sel = @(); $focus = $null
   try {
     $p = $w.Document.Folder.Self.Path; $focus = $w.Document.FocusedItem.Path
+    if ($env:SWARM_PICK -and $p) { $w.Document.SelectItem($w.Document.Folder.ParseName($env:SWARM_PICK), 1 + 4 + 8 + 16) }
     $items = $w.Document.SelectedItems(); $sel = @(for ($i = 0; $i -lt $items.Count; $i++) { $items.Item($i).Path })
   } catch { $sel = @("!" + $_) }
   if ($env:SWARM_KEEP -and ($env:SWARM_KEEP -split ',') -notcontains [string][int64]$w.HWND) { $w.Quit() }
@@ -490,11 +491,11 @@ FINDER_WINDOWS = """
 on run argv
   tell application "Finder"
     set out to "#windows " & (count of every Finder window) & linefeed
-    repeat with w in (every Finder window)
+    repeat with i from (count of every Finder window) to 1 by -1
       try
-        set p to URL of (target of w)
+        set p to URL of (target of Finder window i)
         if (count of argv) > 0 and p starts with item 1 of argv then
-          close w
+          close Finder window i
         else
           set out to out & p & linefeed
         end if
@@ -626,6 +627,14 @@ class TestRealOpen(unittest.TestCase):
         self.chat.open(str(self.png))
         for h in self.poll(probe, "process or window naming the image"):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(h["pid"])], capture_output=True, timeout=15)
+
+    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
+    def test_windows_probe_sees_a_selection_made_through_the_shell(self):
+        probe = self.explorer(self.dir, selected=self.png)
+        self.chat.open(str(self.dir))
+        self.poll(self.explorer(self.dir), "explorer window on the folder")
+        self.powershell(SHELL_WINDOWS, SWARM_PICK=self.png.name)
+        self.poll(probe, "selection made through the shell")
 
     @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
     def test_windows_reveal_selects_file_in_its_folder(self):
