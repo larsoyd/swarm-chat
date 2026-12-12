@@ -157,7 +157,12 @@ jobs:
       - name: Exercise the installer and maintenance tool
         timeout-minutes: 8
         shell: bash
-        run: python packaging/test_installer.py "dist/swarm-chat-${TAG#v}-${{ matrix.artifact }}"
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            SWARM_GIT_BASH=$(cygpath -w "$BASH")
+            export SWARM_GIT_BASH
+          fi
+          python packaging/test_installer.py "dist/swarm-chat-${TAG#v}-${{ matrix.artifact }}"
       - name: Tests against the frozen exe
         if: runner.os == 'Windows'
         timeout-minutes: 10

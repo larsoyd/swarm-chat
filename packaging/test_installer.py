@@ -3,7 +3,6 @@
 import argparse
 import os
 import plistlib
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,7 +38,7 @@ def check_cli(skill, work):
             raise RuntimeError(f"installed {name} differs from the checkout")
     run(swarm, "start", "--room", "ci", "--no-window")
     if WINDOWS:
-        bash = Path(shutil.which("git")).parents[1] / "bin" / "bash.exe"
+        bash = os.environ.get("SWARM_GIT_BASH", "bash.exe")
         run("pwsh", "-NoProfile", "-Command", "& $env:SWARM_CLI post --room ci --as pwsh ready")
         run(bash, "-c", '"$SWARM_CLI" post --room ci --as bash ready')
         names = ["pwsh", "bash"]
