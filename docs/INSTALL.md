@@ -34,6 +34,22 @@ old folder aside before running setup. For an older Windows setup, uninstall it 
 To remove a Qt installation, open `maintenancetool` in its directory and choose removal.
 Before reinstalling, move any personal files left there to a safe location.
 
+## Updates
+
+An installed release checks GitHub for a newer one when the window opens, at most every six hours.
+When one exists, a green **update X.Y.Z** button appears next to the gear. Click it to install.
+
+1. The window fetches the release payload and its `SHA256SUMS`, and refuses a checksum mismatch.
+2. It replaces the program files in the skill folder. Your own files in that folder stay.
+3. On Linux and macOS the window reloads in place with the new code.
+   On Windows a new window opens for the same room and the old one closes.
+
+From a terminal, `swarm update --check` says whether a newer release exists and `swarm update` installs it.
+A Git checkout has no `VERSION` file, so both refuse there. Use `git pull` instead.
+Turn the check off with `update_check` on the options page **Updates**. `SWARM_OFFLINE=1` skips it too.
+
+Files that an update adds are not in the Qt maintenance tool's records. After removal, delete the folder if anything is left.
+
 ## Codex on Linux and macOS from source
 
 ```bash

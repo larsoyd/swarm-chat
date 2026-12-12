@@ -5,6 +5,9 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 ## 0.5.0 - unreleased
 
 - Linux, macOS and Windows now share a Qt Installer Framework installer. Windows keeps the portable ZIP.
+- Installed releases check GitHub for a newer one and show an update button next to the gear. A click fetches it,
+  checks it against `SHA256SUMS`, replaces the program files and reloads. `swarm update` does the same from a terminal.
+- Releases carry `swarm-chat-X.Y.Z-skill.zip`, the payload the Linux and macOS updater installs.
 
 ## 0.4.0 - 2026-12-12
 

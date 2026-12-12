@@ -42,7 +42,7 @@ jobs:
           path: dist
       - name: Source tarball and checksums
         run: |
-          for suffix in linux.run macos.zip setup.exe windows.zip; do
+          for suffix in linux.run macos.zip setup.exe windows.zip skill.zip; do
             test -s "dist/swarm-chat-${TAG#v}-$suffix"
           done
           git archive --format=tar.gz --prefix="swarm-chat-${TAG#v}/" -o "dist/swarm-chat-${TAG#v}.tar.gz" HEAD

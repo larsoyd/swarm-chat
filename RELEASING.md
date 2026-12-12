@@ -52,7 +52,8 @@ A failed release run publishes nothing. Fix the cause, delete the tag (`git push
 | `swarm-chat-X.Y.Z-linux.run` | Linux x86-64 offline installer |
 | `swarm-chat-X.Y.Z-macos.zip` | macOS offline installer app |
 | `swarm-chat-X.Y.Z-setup.exe` | Windows installer. Per-user, no admin rights. Installs into `%USERPROFILE%\.claude\skills\swarm-chat` |
-| `swarm-chat-X.Y.Z-windows.zip` | Portable Windows skill with the executable and its runtime for Codex |
+| `swarm-chat-X.Y.Z-windows.zip` | Portable Windows skill with the executable and its runtime for Codex, also the Windows update payload |
+| `swarm-chat-X.Y.Z-skill.zip` | Linux and macOS skill files, the update payload for those systems |
 | `swarm-chat-X.Y.Z.tar.gz` | Source tarball made with `git archive` from the tag |
 | `SHA256SUMS` | SHA-256 of each file |
 

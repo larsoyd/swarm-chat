@@ -108,18 +108,21 @@ jobs:
             archive: linux-x64
             sha256: 99da2da1ea1ada93e2e7229007b78a5bb4b9015c0a2f17bf6aa72e957114e044
             artifact: linux.run
+            payload: skill.zip
           - os: macos-latest
             platform: macos
             repo: mac_x64
             archive: mac-universal
             sha256: b8c83e3acd09e17567f0e69bdcfb2b581e0269884e601c76160543124044c750
             artifact: macos.zip
+            payload: macos.zip
           - os: windows-latest
             platform: windows
             repo: windows_x86
             archive: win-x64
             sha256: f97a2911755d0d7022e12b1e87eafa130e4a22ab3bacbc49d47b314e89983b6f
             artifact: setup.exe
+            payload: windows.zip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -196,6 +199,6 @@ jobs:
           name: ${{ matrix.platform }}-installer
           path: |
             dist/swarm-chat-*-${{ matrix.artifact }}
-            dist/swarm-chat-*-windows.zip
+            dist/swarm-chat-*-${{ matrix.payload }}
           if-no-files-found: error
           retention-days: 14

@@ -8,7 +8,7 @@ icon = repo / "build" / "swarm.ico"
 # pillow skips ico sizes above the source dimensions
 with Image.open(repo / "badges" / "clanker-default-72.png") as im:
     im.resize((256, 256), Image.LANCZOS).save(icon, sizes=[(n, n) for n in (16, 24, 32, 48, 64, 256)])
-a = Analysis([str(repo / "build" / "swarm.py")], pathex=[str(repo)], hiddenimports=["chat"],
+a = Analysis([str(repo / "build" / "swarm.py")], pathex=[str(repo)], hiddenimports=["chat", "update"],
              datas=[(str(repo / "badges"), "badges")])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="swarm", console=True, icon=str(icon))

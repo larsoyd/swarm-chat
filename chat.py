@@ -30,6 +30,7 @@ import emotes  # noqa: E402
 import hover  # noqa: E402
 import settings  # noqa: E402
 import swarmlib as lib  # noqa: E402
+import update  # noqa: E402
 
 # chatterino dark theme
 WINDOW, ROW, ALT, FG, DIM = "#111111", "#191919", "#222222", "#ffffff", "#8c7f7f"
@@ -44,7 +45,7 @@ FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
 INPUT_LINES = 4
 FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Helvetica Neue" if lib.MACOS else "Liberation Sans", 11
 MONO = "Consolas" if lib.WINDOWS else "Menlo" if lib.MACOS else "Liberation Mono"
-CODE, LINK, HOT = "#b0cce9", "#7f8ca3", "#2c3442"
+CODE, LINK, HOT, UPDATE = "#b0cce9", "#7f8ca3", "#2c3442", "#2e7d32"
 HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
 # muted code colours for the dark theme, diffstat bars like git
 SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26a", "name": "#7fb4e0",
@@ -785,6 +786,10 @@ class Chat:
         self.hook("<F5>", lambda _e: self.reload("F5"))
         self.hook("<Control-comma>", lambda _e: self.options())
         self.dialog = None
+        self.offered, self.updating, self.results = None, False, queue.Queue()
+        if self.cfg["update_check"] and update.current() and os.environ.get("SWARM_OFFLINE") != "1":
+            threading.Thread(target=self.find_update, daemon=True).start()
+            root.after(500, self.offer_update)
         if a.pin:
             self.pin.set(True)
             self.toggle_pin()
@@ -813,6 +818,9 @@ class Chat:
         gear.bind("<Button-1>", lambda _e: self.options())
         gear.bind("<Enter>", lambda _e: gear.itemconfigure("gear", fill=FG))
         gear.bind("<Leave>", lambda _e: gear.itemconfigure("gear", fill=DIM))
+        # packed left of the gear once a newer release is found
+        self.update_button = tk.Label(bar, bg=UPDATE, fg=FG, font=self.small, padx=6, pady=1, cursor="hand2")
+        self.update_button.bind("<Button-1>", lambda _e: self.install_update())
         self.box = box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
         # wraps and grows a line at a time up to INPUT_LINES, then scrolls
@@ -1060,6 +1068,65 @@ class Chat:
             return
         log("options open")
         self.dialog = Options(self)
+
+    def find_update(self):
+        try:
+            self.results.put(update.cached(settings.path().parent / "update.json"))
+        except (update.Refused, OSError, ValueError, KeyError, TypeError) as e:
+            self.results.put(e)
+
+    def offer_update(self):
+        try:
+            got = self.results.get_nowait()
+        except queue.Empty:
+            self.tk.after(500, self.offer_update)
+            return
+        if isinstance(got, Exception):
+            log(f"update check failed err={type(got).__name__}: {got}")
+        elif update.newer(got):
+            self.offered = got
+            self.update_button.configure(text=f"update {got['version']}")
+            self.update_button.pack(side="right", padx=(0, 6), before=self.box)
+            log(f"update available version={got['version']} current={update.current()}")
+        else:
+            log(f"update none latest={got['version']} current={update.current()}")
+
+    def install_update(self):
+        if not self.offered or self.updating:
+            return
+        self.updating = True
+        self.update_button.configure(text="updating...")
+        log(f"update start version={self.offered['version']} dir={update.HOME}")
+
+        def job(release):
+            try:
+                self.results.put(update.apply(release))
+            except (update.Refused, OSError, ValueError, KeyError, TypeError) as e:
+                self.results.put(e)
+        threading.Thread(target=job, args=(self.offered,), daemon=True).start()
+        self.tk.after(200, self.finish_update)
+
+    def finish_update(self):
+        try:
+            got = self.results.get_nowait()
+        except queue.Empty:
+            self.tk.after(200, self.finish_update)
+            return
+        version = self.offered["version"]
+        if isinstance(got, Exception):
+            self.updating = False
+            self.update_button.configure(text=f"update {version} failed, retry")
+            log(f"update failed version={version} err={type(got).__name__}: {got}")
+            return
+        log(f"update installed version={version} files={got} dir={update.HOME}")
+        if not update.FROZEN:
+            self.reload("update")
+            return
+        # a frozen window cannot reload its own exe, so a fresh one takes over the room
+        hours = max(0.1, (self.deadline - time.monotonic()) / 3600)
+        lib.spawn([str(update.HOME / "swarm.exe"), "start", "--room", self.room, "--max-hours", f"{hours:.2f}",
+                   "--font-size", str(self.a.font_size)], 60, cwd=str(self.project or Path.home()))
+        self.tk.after(1000, self.tk.destroy)
 
     def toggle_pin(self):
         self.tk.attributes("-topmost", self.pin.get())
@@ -1627,7 +1694,7 @@ def sources():
     if getattr(sys, "frozen", False):
         return out
     # each module after the ones it imports, so import time code sees the new versions
-    for name in ("emotes.py", "settings.py", "swarmlib.py", "hover.py", "chat.py"):
+    for name in ("emotes.py", "settings.py", "swarmlib.py", "hover.py", "update.py", "chat.py"):
         try:
             out[here / name] = (here / name).stat().st_mtime_ns
         except OSError:

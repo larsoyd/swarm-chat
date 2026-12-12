@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import ast
 import contextlib
+import functools
+import hashlib
+import http.server
 import io
 import json
 import os
@@ -18,6 +21,7 @@ import types
 import unittest
 import unittest.mock
 import urllib.parse
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -2695,6 +2699,144 @@ class TestEmotesCli(unittest.TestCase):
         self.assertEqual(r.stdout.split(), ["PETPET", "7tv", "zero-width"])
 
 
+FROZEN_EXE = os.environ.get("SWARM_EXE")
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def install_skill(dest, version, note=None):
+    if FROZEN_EXE:
+        shutil.copytree(Path(FROZEN_EXE).parent, dest)
+    else:
+        dest.mkdir()
+        for name in ["swarm", *(f.name for f in HERE.glob("*.py") if f.name != "test_swarm.py")]:
+            shutil.copy2(HERE / name, dest)
+        shutil.copytree(HERE / "badges", dest / "badges")
+        for name in ("SKILL.md", "README.md", "LICENSE"):
+            shutil.copy2(HERE / name, dest)
+    (dest / "VERSION").write_text(f"{version}\n")
+    if note:
+        (dest / "SKILL.md").write_text(note)
+    return dest
+
+
+def serve_release(test, tmp, version, digest=None, extra=None):
+    # a local stand-in for the GitHub latest release document and its assets, returns its url
+    site = tmp / "site"
+    site.mkdir()
+    staged = install_skill(tmp / "staged", version, note=f"new {version}")
+    name = f"swarm-chat-{version}-{'windows' if FROZEN_EXE else 'skill'}.zip"
+    with zipfile.ZipFile(site / name, "w") as z:
+        for path in sorted(staged.rglob("*")):
+            z.write(path, path.relative_to(staged).as_posix())
+        for arc, data in (extra or {}).items():
+            z.writestr(arc, data)
+    digest = digest or hashlib.sha256((site / name).read_bytes()).hexdigest()
+    (site / "SHA256SUMS").write_text(f"{digest}  {name}\n")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=site))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    base = f"http://127.0.0.1:{server.server_port}"
+    (site / "latest").write_text(json.dumps({"tag_name": f"v{version}", "html_url": f"{base}/page", "assets": [
+        {"name": n, "browser_download_url": f"{base}/{n}"} for n in (name, "SHA256SUMS")]}))
+    return f"{base}/latest"
+
+
+class TestUpdate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="swarm-update-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.skill = install_skill(self.tmp / "skill", "0.5.0")
+        self.env = dict(os.environ, SWARM_ROOT=str(self.tmp / "rooms"), SWARM_CONFIG=str(self.tmp / "settings.json"))
+        self.env.pop("SWARM_OFFLINE", None)
+
+    def swarm(self, *args, skill=None, **kw):
+        skill = skill or self.skill
+        exe = [str(skill / "swarm.exe")] if FROZEN_EXE else [sys.executable, str(skill / "swarm")]
+        return subprocess.run([*exe, *args], capture_output=True, text=True, env=self.env, timeout=60, **kw)
+
+    def serve(self, version, digest=None, extra=None):
+        self.env["SWARM_UPDATE_URL"] = serve_release(self, self.tmp, version, digest, extra)
+
+    def unchanged(self):
+        self.assertEqual((self.skill / "VERSION").read_text(), "0.5.0\n")
+        self.assertEqual((self.skill / "SKILL.md").read_bytes(), (HERE / "SKILL.md").read_bytes())
+
+    def test_check_names_a_newer_release_and_changes_nothing(self):
+        self.serve("0.6.0")
+        r = self.swarm("update", "--check")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[update] current=0.5.0 latest=0.6.0 available=yes", r.stdout)
+        self.unchanged()
+
+    def test_update_replaces_files_while_a_swarm_command_runs(self):
+        self.serve("0.6.0")
+        notes = self.skill / "my-notes.txt"
+        notes.write_text("keep")
+        self.assertEqual(self.swarm("start", "--room", "u", "--no-window").returncode, 0)
+        exe = [str(self.skill / "swarm.exe")] if FROZEN_EXE else [sys.executable, str(self.skill / "swarm")]
+        busy = subprocess.Popen([*exe, "watch", "--room", "u", "--wait", "20"], env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(busy.wait, 30)
+        self.addCleanup(busy.kill)
+        time.sleep(1)
+        r = self.swarm("update")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[update] installed version=0.6.0", r.stdout)
+        self.assertEqual((self.skill / "VERSION").read_text(), "0.6.0\n")
+        self.assertEqual((self.skill / "SKILL.md").read_text(), "new 0.6.0")
+        self.assertEqual(notes.read_text(), "keep")
+        if not FROZEN_EXE:
+            self.assertTrue(os.access(self.skill / "swarm", os.X_OK))
+        busy.kill()
+        busy.wait(30)
+        r = self.swarm("update")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("current=0.6.0 latest=0.6.0 available=no", r.stdout)
+        self.assertEqual([p.name for p in self.skill.rglob("*-update")], [])
+
+    def test_same_or_older_release_is_not_offered(self):
+        self.serve("0.4.9")
+        r = self.swarm("update")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("current=0.5.0 latest=0.4.9 available=no", r.stdout)
+        self.unchanged()
+
+    def test_checksum_mismatch_is_refused(self):
+        self.serve("0.6.0", digest="0" * 64)
+        r = self.swarm("update")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refused: checksum mismatch", r.stderr)
+        self.unchanged()
+
+    def test_payload_escaping_the_skill_is_refused(self):
+        self.serve("0.6.0", extra={"../escaped.txt": "x"})
+        r = self.swarm("update")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refused: unsafe path '../escaped.txt'", r.stderr)
+        self.assertFalse((self.tmp / "escaped.txt").exists())
+        self.unchanged()
+
+    def test_checkout_without_version_is_refused(self):
+        self.serve("0.6.0")
+        (self.skill / "VERSION").unlink()
+        r = self.swarm("update", "--check")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is not an installed release", r.stderr)
+
+    def test_git_checkout_with_version_is_refused(self):
+        self.serve("0.6.0")
+        (self.skill / ".git").mkdir()
+        r = self.swarm("update")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is not an installed release", r.stderr)
+        self.unchanged()
+
+
 class Xvfb:
     def __enter__(self):
         r, w = os.pipe()
@@ -3725,6 +3867,34 @@ class TestWindow(unittest.TestCase):
                 out.append(x - start)
                 start = None
         return out
+
+    def test_update_button_installs_release_and_reloads(self):
+        skill = install_skill(Path(self.root, "skill"), "0.5.0")
+        self.env["SWARM_UPDATE_URL"] = serve_release(self, Path(self.root), "0.6.0")
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"chat_delay": False}))
+        r = subprocess.run([sys.executable, str(skill / "swarm"), "start", "--room", "g"], capture_output=True,
+                           text=True, env=self.env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.pgid = json.loads(Path(self.root, "g", "window.json").read_text())["pgid"]
+        wait_for(lambda: "[chat] update available version=0.6.0 current=0.5.0" in self.wlog(), 20, "update offer")
+        main = window_ids(self.x.display, "swarm: g")[0]
+        green = (0x2e, 0x7d, 0x32)
+
+        def button():
+            bar = self.window_shot(main, "swarm-update.png")
+            return [(x, y) for x in range(bar.width) for y in range(bar.height - 45, bar.height)
+                    if bar.getpixel((x, y)) == green]
+        time.sleep(0.5)
+        hits = button()
+        self.assertGreater(len(hits), 150, "a green update button in the input bar")
+        xs, ys = [p[0] for p in hits], [p[1] for p in hits]
+        self.click(main, (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
+        wait_for(lambda: "[chat] update installed version=0.6.0" in self.wlog(), 20, "installed update")
+        wait_for(lambda: "reloaded file=update" in self.wlog(), 10, "reload after update")
+        self.assertEqual((skill / "VERSION").read_text(), "0.6.0\n")
+        self.assertEqual((skill / "SKILL.md").read_text(), "new 0.6.0")
+        time.sleep(0.5)
+        self.assertEqual(button(), [], "no update button once current")
 
     def test_options_dialog(self):
         self.qx_fixture(0)

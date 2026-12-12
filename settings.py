@@ -33,6 +33,7 @@ SPEC = {
     "boss_clanker": ("none", "You", "Your clanker badge after it"),
     "boss_clanker_image": ("", "You", "Your own PNG as the clanker badge, empty for none"),
     "boss_name": ("THE_BOSS", "You", "Your name in the room, 1 to 25 letters, digits or _"),
+    "update_check": (True, "Updates", "Look for a new release on GitHub every few hours and offer it in the input bar"),
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every": (1, 20), "temperature": (0.0, 1.0),

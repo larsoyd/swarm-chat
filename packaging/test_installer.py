@@ -31,11 +31,13 @@ def check_cli(skill, work):
 
     files = ["SKILL.md", "README.md", "LICENSE"]
     if not WINDOWS:
-        files += ["swarm", "chat.py", "emotes.py", "hover.py", "protocol.py", "settings.py", "swarmlib.py"]
+        files += ["swarm", "chat.py", "emotes.py", "hover.py", "protocol.py", "settings.py", "swarmlib.py", "update.py"]
         files.extend(badge.relative_to(ROOT) for badge in (ROOT / "badges").glob("*.png"))
     for name in files:
         if (skill / name).read_bytes() != (ROOT / name).read_bytes():
             raise RuntimeError(f"installed {name} differs from the checkout")
+    if not (skill / "VERSION").read_text().strip():
+        raise RuntimeError("installed VERSION is empty")
     run(swarm, "start", "--room", "ci", "--no-window")
     if WINDOWS:
         bash = os.environ.get("SWARM_GIT_BASH", "bash.exe")

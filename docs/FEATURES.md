@@ -195,6 +195,7 @@ the background thread continues with the next lookup.
 | `chat_delay` | Chat | true | | Agent lines appear after a short typing delay |
 | `chat_delay_min_ms` | Chat | 300 | 0 to 5000 | Shortest typing delay in ms |
 | `chat_delay_max_ms` | Chat | 2000 | 0 to 10000 | Longest typing delay in ms, raised to the shortest if below it |
+| `update_check` | Updates | true | | Look for a new release every few hours and offer it in the input bar |
 
 ## Agent protocol and tuning
 

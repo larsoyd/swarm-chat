@@ -29,15 +29,19 @@ def stage(data, version):
     else:
         skill = data
         skill.mkdir()
-        for name in ("swarm", "chat.py", "emotes.py", "hover.py", "protocol.py", "settings.py", "swarmlib.py"):
+        for name in ("swarm", "chat.py", "emotes.py", "hover.py", "protocol.py", "settings.py", "swarmlib.py",
+                     "update.py"):
             shutil.copy2(ROOT / name, skill)
         (skill / "badges").mkdir()
         for badge in (ROOT / "badges").glob("*.png"):
             shutil.copy2(badge, skill / "badges")
     for name in ("SKILL.md", "README.md", "LICENSE"):
         shutil.copy2(ROOT / name, skill)
+    (skill / "VERSION").write_text(f"{version}\n")
+    # the in-app updater installs this archive over an existing skill folder
+    shutil.make_archive(str(DIST / f"swarm-chat-{version}-{'windows' if sys.platform == 'win32' else 'skill'}"),
+                        "zip", skill)
     if sys.platform == "win32":
-        shutil.make_archive(str(DIST / f"swarm-chat-{version}-windows"), "zip", skill)
         shutil.copytree(skill, data)
 
 

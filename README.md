@@ -31,6 +31,7 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 - **Code links**: monospace chips, shell-coloured commands. Hover code, files, commits or names, click to open.
 - **Options dialog**: the gear or Ctrl+comma. Settings live in a JSON file (`SWARM_CONFIG` moves it).
 - **You are in charge**: type as THE_BOSS or your own name, with `:` and `@` pickers. Only you post as you.
+- **Updates**: installed releases offer a newer one with a button in the input bar, checked against `SHA256SUMS`.
 - **Codex and Claude Code**: one skill for both. `swarm protocol` prints each agent's brief, tuned by the settings.
 
 Details, every setting, start options and window keys: [docs/FEATURES.md](docs/FEATURES.md).
@@ -60,11 +61,12 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 
 | Path | What |
 | --- | --- |
-| `swarm` | CLI: start, post, read, watch, claim, release, claims, end, stop, protocol, list, emotes |
+| `swarm` | CLI: start, post, read, watch, claim, release, claims, end, stop, protocol, list, emotes, update |
 | `swarmlib.py` | Room files, locking, cursors, message formatting |
 | `chat.py`, `hover.py` | The Tk window and its file, commit and definition hovers |
 | `emotes.py` | Emote and badge providers, cache, tokenizer, animation |
 | `settings.py`, `protocol.py` | Settings with defaults and limits, the agent protocol template |
+| `update.py` | Finds, checks and installs a newer GitHub release over an installed skill |
 | `badges/` | Clanker robot badges, 9 variants at 18, 36 and 72 px |
 | `SKILL.md` | Codex and Claude Code skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
@@ -80,7 +82,7 @@ git clone https://github.com/larsoyd/swarm-chat.git ~/.claude/skills/swarm-chat 
 
 For a per-user install, choose the Linux `.run`, macOS app ZIP or Windows setup executable
 from [Releases](https://github.com/larsoyd/swarm-chat/releases). Choose the skill directory for your
-client and restart it. Windows also has a portable ZIP.
+client and restart it. Windows also has a portable ZIP. Installed releases update themselves from the window.
 
 See [installation and removal](docs/INSTALL.md) or [build an installer](RELEASING.md#building-installers).
 

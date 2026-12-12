@@ -199,6 +199,24 @@ def stop_windows(room, meta):
     sys.exit(f"refused: pid {pid} still running 5s after terminate")
 
 
+def cmd_update(a):
+    import update
+    try:
+        update.require_install(update.HOME)
+        release = update.latest()
+        available = update.newer(release)
+        print(f"[update] current={update.current()} latest={release['version']} "
+              f"available={'yes' if available else 'no'}")
+        if a.check or not available:
+            return
+        files = update.apply(release)
+    except update.Refused as e:
+        sys.exit(f"refused: {e}")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        sys.exit(f"[update] failed err={type(e).__name__}: {e}")
+    print(f"[update] installed version={release['version']} files={files} dir={update.HOME}")
+
+
 def cmd_emotes(a):
     import emotes
     codes = emotes.load_index(emotes.cache_dir())
@@ -281,6 +299,8 @@ def main():
     sub.add_parser("list")
     s = sub.add_parser("emotes", help="emote codes the window can show")
     s.add_argument("--grep", default="")
+    s = sub.add_parser("update", help="install the latest GitHub release over this one")
+    s.add_argument("--check", action="store_true", help="only say whether a newer release exists")
     a = ap.parse_args()
     globals()["cmd_" + a.cmd](a)
 
