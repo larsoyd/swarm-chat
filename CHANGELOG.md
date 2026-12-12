@@ -27,6 +27,8 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - On Windows, clicking a file name selects it in Explorer, also when the name has spaces or quotes. A missing file
   opens its folder.
 - Tests drive the real openers on Windows and macOS and the real desktop portal on Linux.
+- Hovers that fit stay inside the chat window, and every hover hides when a click on a link or image opens it. On a
+  desktop where focus follows the hover, a file manager or viewer opened from it no longer lands on another monitor.
 
 ## 0.3.0 - 2026-12-12
 
