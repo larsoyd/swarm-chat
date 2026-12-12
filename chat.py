@@ -16,7 +16,7 @@ import time
 import weakref
 import tkinter as tk
 import tkinter.font as tkfont
-from tkinter import ttk
+from tkinter import filedialog, ttk
 from pathlib import Path
 
 HERE = str(Path(__file__).resolve().parent)
@@ -89,6 +89,8 @@ def icons():
 
 # options whose values are badges, mapped to the badge each value wears
 BADGE_CHOICES = {"boss_badge": "{}", "boss_clanker": "clanker-{}"}
+# text options that hold a file path get a browse button with these file types
+PICK_FILES = {"boss_clanker_image": [("PNG images", "*.png"), ("All files", "*")]}
 
 
 def at_hits(query, recent):
@@ -479,6 +481,8 @@ class Options:
             if key in settings.CHOICES:
                 self.choice(row, key, var).pack(side="right", padx=(8, 0))
             elif kind is str:
+                if key in PICK_FILES:
+                    self.browse(row, key, var).pack(side="right", padx=(4, 0))
                 tk.Entry(row, width=24, **look).pack(side="right", padx=(8, 0))
             else:
                 tk.Spinbox(row, width=8, buttonbackground=INPUT, **spin(key), **look).pack(side="right", padx=(8, 0))
@@ -495,12 +499,22 @@ class Options:
             self.pictures(box, key, var)
         return box
 
+    def browse(self, row, key, var):
+        def pick():
+            path = filedialog.askopenfilename(parent=self.win, filetypes=PICK_FILES[key])
+            if path:
+                var.set(path)
+        return tk.Button(row, text="Browse...", command=pick, bg=INPUT, fg=FG, font=self.font, relief="flat",
+                         activebackground=PICKED, activeforeground=FG, highlightthickness=1,
+                         highlightbackground=BORDER, borderwidth=0)
+
     def pictures(self, box, key, var):
         # badge choices show the badge they pick, none and failed badges show only their name
         photos = {v: self.chat.emotes.badge(BADGE_CHOICES[key].format(v)) for v in settings.CHOICES[key] if v != "none"}
+        # a badge wide spacer keeps the labels of rows without one in line
+        box.blank = tk.PhotoImage(width=round(18 * self.chat.size / BASE_PT), height=1)
         for i, v in enumerate(settings.CHOICES[key]):
-            if photos.get(v):
-                box["menu"].entryconfigure(i, image=photos[v], compound="left")
+            box["menu"].entryconfigure(i, image=photos.get(v) or box.blank, compound="left")
         show = lambda *_: box.configure(image=photos.get(var.get()) or "", compound="left")
         var.trace_add("write", show)
         show()

@@ -1114,7 +1114,7 @@ settings.DEFAULTS["zz_size"] = "small"
 settings.CHOICES["zz_size"] = ("small", "large", "huge")
 root = tk.Tk()
 dialog = chat.Options(types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(),
-                                           emotes=types.SimpleNamespace(badge=lambda name: None)))
+                                           emotes=types.SimpleNamespace(badge=lambda name: None), size=11))
 row = [w for w in dialog.frames["Zebra"].winfo_children() if isinstance(w, tk.Frame)][-1]
 box = [w for w in row.winfo_children() if w.winfo_class() == "Menubutton"][0]
 menu = root.nametowidget(box["menu"])
@@ -1153,7 +1153,8 @@ def badge(name):
         return None
     made[name] = made.get(name) or tk.PhotoImage(width=4, height=4)
     return made[name]
-fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(), emotes=types.SimpleNamespace(badge=badge))
+fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(), emotes=types.SimpleNamespace(badge=badge),
+                             size=22)
 dialog = chat.Options(fake)
 out = {}
 for key in ("boss_badge", "boss_clanker"):
@@ -1161,12 +1162,58 @@ for key in ("boss_badge", "boss_clanker"):
     box = [w for w in row.winfo_children() if w.winfo_class() == "Menubutton"][0]
     menu = root.nametowidget(box["menu"])
     names = {str(p): n for n, p in made.items()}
-    entries = {menu.entrycget(i, "label"): names.get(str(menu.entrycget(i, "image"))) for i in range(menu.index("end") + 1)}
+    # rows without a badge get a spacer as wide as one, reported by its width
+    look = lambda img: names.get(str(img)) or f"blank{root.tk.call('image', 'width', img)}"
+    entries = {menu.entrycget(i, "label"): look(menu.entrycget(i, "image")) for i in range(menu.index("end") + 1)}
     before = names.get(str(box.cget("image")))
     menu.invoke(list(entries).index(settings.CHOICES[key][2]))
     out[key] = {"entries": entries, "before": before, "after": names.get(str(box.cget("image")))}
 print(json.dumps(out))
 """
+
+
+BROWSE_DIALOG = """\
+import json, sys, tkinter as tk, types
+from tkinter import filedialog
+import chat, settings
+root = tk.Tk()
+asked = []
+def ask(**kw):
+    asked.append(kw)
+    return sys.argv[1] if len(asked) == 1 else ""
+filedialog.askopenfilename = ask
+fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(),
+                             emotes=types.SimpleNamespace(badge=lambda name: None), size=11)
+dialog = chat.Options(fake)
+row = [w for w in dialog.frames["You"].winfo_children() if isinstance(w, tk.Frame)][
+    list(settings.pages()["You"]).index("boss_clanker_image")]
+button = [w for w in row.winfo_children() if w.winfo_class() == "Button"][0]
+button.invoke()
+picked = dialog.vars["boss_clanker_image"].get()
+button.invoke()
+kept = dialog.vars["boss_clanker_image"].get()
+dialog.apply()
+print(json.dumps({"label": button.cget("text"), "picked": picked, "kept": kept,
+                  "types": [list(t) for t in asked[0]["filetypes"]], "parent": str(asked[0]["parent"]) == str(dialog.win),
+                  "saved": json.loads(settings.path().read_text())["boss_clanker_image"]}))
+"""
+
+
+class TestBrowseOwnBadge(unittest.TestCase):
+    def test_browse_fills_the_own_badge_path(self):
+        root = tempfile.mkdtemp(prefix="swarm-browse-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        own = str(Path(root, "me.png"))
+        with Xvfb() as x:
+            r = subprocess.run([sys.executable, "-c", BROWSE_DIALOG, own], capture_output=True, text=True, timeout=30,
+                               cwd=HERE, env=gui_env(root, x.display))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout.splitlines()[-1])
+        self.assertEqual(got["label"], "Browse...")
+        # a cancelled pick keeps the path already there
+        self.assertEqual((got["picked"], got["kept"], got["saved"]), (own, own, own))
+        self.assertEqual(got["types"][0], ["PNG images", "*.png"])
+        self.assertTrue(got["parent"])
 
 
 class TestBadgeChoiceDialog(unittest.TestCase):
@@ -1180,8 +1227,8 @@ class TestBadgeChoiceDialog(unittest.TestCase):
                                cwd=HERE, env=gui_env(root, x.display))
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout.splitlines()[-1])
-        jobs = {b: None if b in ("none", "glitchcon") else b for b in settings.CHOICES["boss_badge"]}
-        bots = {v: None if v == "none" else f"clanker-{v}" for v in settings.CHOICES["boss_clanker"]}
+        jobs = {b: "blank36" if b in ("none", "glitchcon") else b for b in settings.CHOICES["boss_badge"]}
+        bots = {v: "blank36" if v == "none" else f"clanker-{v}" for v in settings.CHOICES["boss_clanker"]}
         self.assertEqual(got["boss_badge"]["entries"], jobs)
         self.assertEqual(got["boss_clanker"]["entries"], bots)
         self.assertEqual([got[k]["before"] for k in ("boss_badge", "boss_clanker")], ["broadcaster", None])
