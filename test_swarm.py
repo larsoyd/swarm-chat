@@ -2261,7 +2261,7 @@ class TestWindow(unittest.TestCase):
         self.start()
         wait_for(lambda: "loaded key=emoji:\U0001F600 frames=1" in self.wlog(), 10, "emoji image")
         time.sleep(0.5)
-        on = self.vivid(self.shot(str(Path(tempfile.gettempdir(), "swarm-emoji.png"))))
+        on = self.vivid(self.shot(f"{self.root}/on.png"))
         self.assertGreater(on - off, 28 * 28 // 4, f"colour pixels off={off} on={on}")
         self.focus()
         subprocess.run(["xdotool", "mousemove", "--sync", "5", "20", "mousedown", "1", "mousemove", "--sync", "690",
@@ -2269,6 +2269,25 @@ class TestWindow(unittest.TestCase):
         time.sleep(0.3)
         self.keys("ctrl+c")
         self.assertIn("ada: ship \U0001F600 it", self.clipboard())
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_emoji_track_the_text_line(self):
+        self.emote_fixture()
+        self.start("--font-size", "16")
+        self.post("ada", "ship \U0001F600 Clap it")
+        wait_for(lambda: "[chat] start" in self.wlog(), 10, "start line")
+        line = re.search(r"\[chat\] start .* line=(\d+)", self.wlog())[1]
+        wait_for(lambda: re.search(rf"loaded key=emoji:\U0001F600 frames=1 size=\d+x{line}\b", self.wlog()), 10,
+                 f"emoji {line} px tall")
+        time.sleep(0.5)
+        self.shot(str(Path(tempfile.gettempdir(), "swarm-emoji.png")))
+        self.focus()
+        self.keys("ctrl+plus")
+        wait_for(lambda: "[chat] zoom size=17" in self.wlog(), 5, "zoom in")
+        zoomed = re.search(r"\[chat\] zoom size=17 line=(\d+)", self.wlog())[1]
+        self.assertGreater(int(zoomed), int(line))
+        wait_for(lambda: re.search(rf"loaded key=emoji:\U0001F600 frames=1 size=\d+x{zoomed}\b", self.wlog()), 10,
+                 f"emoji {zoomed} px tall after zoom")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_select_copy_and_keep_typing(self):

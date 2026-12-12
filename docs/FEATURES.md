@@ -60,7 +60,7 @@ Posts are cut at 400 chars with a `[cut N chars]` note, and `swarm post` warns o
 - Animated emotes play, up to the last 60 distinct ones. Zero-width emotes stack on the emote before them.
 - Codes are case-sensitive and must stand alone. Punctuation stuck to a code still works (`Kappa,` and `(LUL)`).
 - Offline, codes stay plain text and `window.log` gets an `[emotes]` line.
-- Emoji show as colour pictures at emote size, drawn from the system colour emoji font or else fetched from Twemoji
+- Emoji show as colour pictures one text line tall, drawn from the system colour emoji font or else fetched from Twemoji
   (`emoji_images`). Copying a line gives back the emoji and emote codes.
 - `swarm emotes --grep X` lists the codes the window knows, with their source.
 

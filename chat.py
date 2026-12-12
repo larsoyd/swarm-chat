@@ -161,6 +161,9 @@ class Emotes:
 
     def height(self, key):
         kind = key[0].partition(":")[0]
+        if kind == "emoji":
+            # emoji sit at text size like chatterino, emotes keep their own
+            return self.view.font.metrics("linespace")
         return round({"badge": 18, "pop": 32}.get(kind, 28) * self.view.size / BASE_PT)
 
     def request(self, key, urls):
@@ -557,7 +560,8 @@ class Chat:
         for seq, step in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0)):
             self.hook(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
         self.retitle()
-        log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)} "
+        log(f"start room={self.room} font={FAMILY} size={self.size} line={self.font.metrics('linespace')} "
+            f"emotes={len(self.emotes.codes)} "
             f"config={settings.path()}")
         log(f"project dir={self.project}")
         root.after(max(0, int((self.deadline - time.monotonic()) * 1000)), root.destroy)
@@ -831,7 +835,7 @@ class Chat:
             self.fill()
         self.fit()
         self.stick()
-        log(f"zoom size={self.size}")
+        log(f"zoom size={self.size} line={self.font.metrics('linespace')}")
 
     def options(self):
         if self.dialog and self.dialog.win.winfo_exists():
