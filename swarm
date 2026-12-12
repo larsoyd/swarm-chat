@@ -141,6 +141,18 @@ def cmd_emotes(a):
             print(f"{code}\t{names.get(code, '?')}{zw}")
 
 
+def cmd_protocol(a):
+    import protocol
+    import settings
+    lib.room_dir(a.room)
+    cfg = settings.load()
+    if a.temperature is not None:
+        if not 0 <= a.temperature <= 1:
+            sys.exit(f"refused: temperature {a.temperature} is outside 0 to 1")
+        cfg["temperature"] = a.temperature
+    print(protocol.protocol(SELF, a.room, a.sender, cfg), end="")
+
+
 def cmd_list(a):
     r = lib.root()
     for d in sorted(r.iterdir()) if r.exists() else []:
@@ -185,6 +197,10 @@ def main():
     s.add_argument("--text", default="swarm ended")
     s = sub.add_parser("stop")
     s.add_argument("--room", required=True)
+    s = sub.add_parser("protocol", help="the protocol block for an agent prompt, tuned by the settings")
+    s.add_argument("--room", required=True)
+    s.add_argument("--as", dest="sender", required=True)
+    s.add_argument("--temperature", type=float, help="personality temperature from 0 to 1")
     sub.add_parser("list")
     s = sub.add_parser("emotes", help="emote codes the window can show")
     s.add_argument("--grep", default="")
