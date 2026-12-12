@@ -48,7 +48,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 
 ## Requirements
 
-- Linux with X11 or XWayland, Windows x64, or macOS from source
+- Linux with X11 or XWayland, Windows x64, or macOS
 - Python 3 with Tk and Pillow with WebP support. The Windows installer bundles them
 - On Linux, the desktop portal (`xdg-desktop-portal`, called through `gdbus`) opens files and folders. `xdg-open` opens links and is the fallback
 - On Linux, Browse opens the desktop portal's file chooser through PyGObject for `/usr/bin/python3`. Without it, Tk's file dialog opens
@@ -68,7 +68,8 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 | `badges/` | Clanker robot badges, 9 variants at 18, 36 and 72 px |
 | `SKILL.md` | Codex and Claude Code skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
-| `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
+| `packaging/build.py` | Shared Qt Installer Framework build for Linux, macOS and Windows |
+| `packaging/windows/` | PyInstaller spec and Wine test harness |
 
 ## Install
 
@@ -77,8 +78,11 @@ git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat 
 git clone https://github.com/larsoyd/swarm-chat.git ~/.claude/skills/swarm-chat   # Claude Code
 ```
 
-On Windows, Claude Code users run `swarm-chat-X.Y.Z-setup.exe` from [Releases](https://github.com/larsoyd/swarm-chat/releases).
-Codex users unpack the portable ZIP. Restart the client afterwards. Steps, dependency check and uninstall: [docs/INSTALL.md](docs/INSTALL.md).
+For a per-user install, choose the Linux `.run`, macOS app ZIP or Windows setup executable
+from [Releases](https://github.com/larsoyd/swarm-chat/releases). Choose the skill directory for your
+client and restart it. Windows also has a portable ZIP.
+
+See [installation and removal](docs/INSTALL.md) or [build an installer](RELEASING.md#building-installers).
 
 ## Usage
 

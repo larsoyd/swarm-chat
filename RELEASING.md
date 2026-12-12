@@ -16,11 +16,11 @@ Before 1.0.0, a MINOR bump may also break things. The changelog says so when it 
 
 | Platform | Status | Tested by |
 | --- | --- | --- |
-| Linux, X11 or XWayland | Supported | CI on `ubuntu-latest`, full suite on a private Xvfb |
+| Linux, X11 or XWayland | Supported | CI on `ubuntu-latest`, full suite on a private Xvfb and installer smoke test |
 | Windows x64 | Supported | CI on `windows-latest` (Windows Server 2025): suite from source, suite against the frozen exe, silent install and uninstall |
-| macOS | Supported from source | CI on `macos-latest` with native Tk, excluding X11 tests |
+| macOS | Supported | CI on `macos-latest` with native Tk, including installer smoke test, excluding X11 tests |
 
-Python 3.14 is what CI runs. The source runs on any Python 3 with Tk and Pillow. The Windows installer
+Python 3.14 is what CI runs. Source installs need Python 3 with Tk and Pillow. The Windows installer
 bundles its own Python, Tk and Pillow.
 
 ## Branches
@@ -49,6 +49,8 @@ A failed release run publishes nothing. Fix the cause, delete the tag (`git push
 
 | File | What |
 | --- | --- |
+| `swarm-chat-X.Y.Z-linux.run` | Linux x86-64 offline installer |
+| `swarm-chat-X.Y.Z-macos.zip` | macOS offline installer app |
 | `swarm-chat-X.Y.Z-setup.exe` | Windows installer. Per-user, no admin rights. Installs into `%USERPROFILE%\.claude\skills\swarm-chat` |
 | `swarm-chat-X.Y.Z-windows.zip` | Portable Windows skill with the executable and its runtime for Codex |
 | `swarm-chat-X.Y.Z.tar.gz` | Source tarball made with `git archive` from the tag |
@@ -64,26 +66,32 @@ sha256sum -c SHA256SUMS --ignore-missing
 Get-FileHash swarm-chat-X.Y.Z-setup.exe -Algorithm SHA256
 ```
 
-## Unsigned installer
+## Building installers
 
-The installer is not code-signed. Windows SmartScreen shows "Windows protected your PC" the first time.
-Click **More info**, then **Run anyway**. Compare the file's hash with `SHA256SUMS` first if you want to be sure
-it is the file from the release page.
+Build on each target OS using Qt Installer Framework 4.11.1. Keep `binarycreator` next to
+its matching `installerbase`. On Windows install PyInstaller and Pillow as pinned in CI.
 
-Antivirus tools sometimes flag PyInstaller builds. If Microsoft Defender does, check the hash, then submit the file
-to Microsoft as a false positive.
+```sh
+python packaging/build.py --version 0.0.0 --binarycreator /path/to/binarycreator
+```
+
+The output goes to `dist`. For macOS, archive the app with `ditto` as in CI to retain executable modes.
+The installers are unsigned. On Windows, SmartScreen may warn on first launch.
+
+When changing framework versions, check each platform's `Updates.xml` under
+[Qt's SDK repository](https://download.qt.io/online/qtsdkrepository/), verify the corresponding
+archives and update the paths and SHA-256 hashes together. Run the native jobs before tagging.
 
 ## Testing Windows locally
 
-`packaging/windows/test-under-wine.sh` runs the suite under Wine on a private Xvfb with sound off. Give it an
-Inno Setup installer as well and it builds `swarm.exe` and the setup, installs it in the Wine prefix and runs
-the CLI and window tests against the installed exe:
+Pass a built Windows installer as the optional third argument to test the installed executable
+and remove it in a private Wine prefix. Use a fresh work directory.
 
 ```bash
-packaging/windows/test-under-wine.sh /path/to/workdir /path/to/python-3.14.x-amd64.exe /path/to/innosetup-6.x.exe
+packaging/windows/test-under-wine.sh /path/to/workdir /path/to/python-3.14.x-amd64.exe /path/to/swarm-chat-0.0.0-setup.exe
 ```
 
-Wine is a smoke test. The `windows-latest` CI job is the real check.
+Wine is a smoke test. The `windows-latest` CI job is the native check.
 
 ### Code hover regression checks
 

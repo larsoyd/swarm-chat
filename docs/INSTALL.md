@@ -2,7 +2,35 @@
 
 The [README](../README.md) has the short version.
 
-## Codex on Linux and macOS
+## Qt installers
+
+Choose the file for your system from [Releases](https://github.com/larsoyd/swarm-chat/releases).
+Compare its SHA-256 with the release checksums before running it. The installers are unsigned.
+
+| System | File | How to start |
+| --- | --- | --- |
+| Linux x86-64 | `swarm-chat-X.Y.Z-linux.run` | Run `chmod +x swarm-chat-X.Y.Z-linux.run` then `./swarm-chat-X.Y.Z-linux.run` |
+| macOS | `swarm-chat-X.Y.Z-macos.zip` | Extract the ZIP and open the app |
+| Windows x64 | `swarm-chat-X.Y.Z-setup.exe` | Run the setup executable |
+
+Linux and macOS use your Python 3 with Tk and Pillow. Check them before installing.
+
+```bash
+python3 -c "import tkinter, PIL; from PIL import features; print(tkinter.TkVersion, features.check('webp'))"
+```
+
+Expect a Tk version and `True`. Windows includes the runtime.
+
+Use an empty destination under your home directory. Choose `.claude/skills/swarm-chat` for Claude Code
+or `.agents/skills/swarm-chat` for Codex. Restart the client and check that the skill appears.
+
+For a Git checkout or a link to one, update the checkout with `git pull`.
+Back up local edits before removing any installation. If switching from the portable ZIP, move the entire
+old folder aside before running setup. For an older Windows setup, uninstall it through Windows Settings first.
+To remove a Qt installation, open `maintenancetool` in its directory and choose removal.
+Before reinstalling, move any personal files left there to a safe location.
+
+## Codex on Linux and macOS from source
 
 ```bash
 git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat
@@ -22,28 +50,12 @@ For a source install with Python and Pillow, use PowerShell.
 git clone https://github.com/larsoyd/swarm-chat.git "$HOME\.agents\skills\swarm-chat"
 ```
 
-## Claude Code on Windows
-
-1. Download `swarm-chat-X.Y.Z-setup.exe` from [Releases](https://github.com/larsoyd/swarm-chat/releases).
-2. Run it. It installs for your user only, into `%USERPROFILE%\.claude\skills\swarm-chat`. No admin rights, no Python.
-3. The installer is unsigned, so SmartScreen warns once. Click **More info**, then **Run anyway**.
-   It also warns if it cannot find Claude Code, with a link to install it.
-4. Restart Claude Code.
-
-Uninstall from **Settings > Apps**. Already have a git checkout there? The installer refuses, so use `git pull`.
-
 ## Claude Code on Linux and macOS
 
 ```bash
 git clone https://github.com/larsoyd/swarm-chat.git ~/git/swarm-chat
 mkdir -p ~/.claude/skills
 ln -s ~/git/swarm-chat ~/.claude/skills/swarm-chat
-```
-
-Check the dependencies. This prints the Tk version and `True` for WebP:
-
-```bash
-python3 -c "import tkinter, PIL; from PIL import features; print(tkinter.TkVersion, features.check('webp'))"
 ```
 
 Restart Claude Code so it picks up the skill.

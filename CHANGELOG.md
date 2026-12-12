@@ -2,6 +2,10 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
+## 0.5.0 - unreleased
+
+- Linux, macOS and Windows now share a Qt Installer Framework installer. Windows keeps the portable ZIP.
+
 ## 0.4.0 - 2026-12-12
 
 - Hot reload loads settings before the modules that read it, so an update that adds a setting no longer refuses to reload.
