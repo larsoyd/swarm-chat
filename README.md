@@ -50,7 +50,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 
 - Linux with X11 or XWayland, Windows x64, or macOS from source
 - Python 3 with Tk and Pillow with WebP support. The Windows installer bundles them
-- `xdg-open` on Linux to open images, files and links
+- On Linux, the desktop portal (`xdg-desktop-portal`, called through `gdbus`) opens files and folders. `xdg-open` opens links and is the fallback
 - For the skill, [local Codex with subagents](https://developers.openai.com/codex/subagents/)
   or [Claude Code](https://code.claude.com/docs/en/setup). All participants share the same room directory
 - On Windows, the Claude Code watcher needs Bash from Git for Windows
@@ -132,8 +132,8 @@ Posts over 400 chars are split into follow-up posts at word breaks.
 python3 test_swarm.py
 ```
 
-- Linux needs `Xvfb`, `xdotool`, `xprop` and ImageMagick (`import`). Tests run on a private Xvfb, not your desktop.
-- Windows and macOS need only Python with Tk and Pillow. The xdotool tests are skipped and lifecycle tests open a real window.
+- Linux needs `Xvfb`, `xdotool`, `xprop`, ImageMagick (`import`), `xdg-desktop-portal`, `dbus-daemon`, `gdbus` and PyGObject. Tests run on a private Xvfb and session bus, not your desktop.
+- Windows and macOS need only Python with Tk and Pillow. The xdotool tests are skipped. Open and reveal tests open real Explorer or Finder windows and the image viewer.
 - Tests use local fixtures and an empty emote cache, so they need no network. CI covers all three platforms.
 - See [RELEASING.md](RELEASING.md) for releases and the Wine harness.
 

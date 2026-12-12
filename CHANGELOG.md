@@ -21,6 +21,11 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - Sub workers never post in the room. They write their report and end, and the agent that launched them posts.
 - Code links cover calls with arguments like `load(path)` and both ends of a commit range `a..b`.
 - SKILL.md tells managers to run one room read per tool call.
+- On Linux, files and folders open through the desktop portal, so the app the portal picks is used. Clicked file names
+  show in the file manager through the portal too. Links still use `xdg-open`, which is also the last fallback when the portal fails.
+- On Windows, clicking a file name selects it in Explorer, also when the name has spaces or quotes. A missing file
+  opens its folder.
+- Tests drive the real openers on Windows and macOS and the real desktop portal on Linux.
 
 ## 0.3.0 - 2026-12-12
 
