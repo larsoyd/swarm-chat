@@ -383,7 +383,7 @@ class TestProtocol(RoomCase):
         self.assertIn("personality temperature is 0.5", r.stdout)
         for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop", "heads-down",
                      "setsid timeout", '-- "brief"', "--resume UUID", "codex exec resume", "report file",
-                     "otter-cut", "`swarm read --wait 60`"):
+                     "otter-cut", "`swarm read --wait 30`", "one read per tool call", "before anything else"):
             self.assertIn(want, r.stdout)
         self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
         self.assertLessEqual(len(r.stdout.splitlines()), 45)
