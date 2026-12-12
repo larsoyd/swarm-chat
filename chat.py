@@ -470,7 +470,7 @@ class Chat:
         self.text.tag_configure("code", background=CODE_BG, foreground=CODE_FG, font=self.mono)
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
-        self.text.bind("<Leave>", lambda _e: self.hover.hide("leave"))
+        self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
         for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
             self.text.bind(seq, lambda _e: self.hover.hide("scroll"), add="+")
         root.bind("<FocusOut>", lambda _e: self.tk.after_idle(self.unfocused))
@@ -841,8 +841,6 @@ class Chat:
         self.text.tag_add(row[0], "end-2c")
         self.text.tag_add(tag, "end-2c")
         self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
-        self.text.tag_bind(tag, "<Enter>", lambda _e: self.text.configure(cursor="hand2"))
-        self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor="xterm"))
 
     def open(self, path):
         opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "xdg-open")
@@ -890,6 +888,19 @@ class Chat:
             self.hover.over(key, e.x_root, e.y_root)
         else:
             self.hover.hide("off")
+        self.point("image" if pic else key[0] if key and self.target(key) else "none")
+
+    def target(self, key):
+        # hand only over what shows something, an unknown ref or a mention with nothing earlier stays text
+        if key[0] == "mention":
+            return hover.replied(self.history, key[1], key[2]) is not None
+        return key[0] == "image" or bool(self.lookups.found.get(key[1]))
+
+    def point(self, kind):
+        value = "xterm" if kind == "none" else "hand2"
+        if self.text.cget("cursor") != value:
+            self.text.configure(cursor=value)
+            log(f"cursor kind={kind} value={value}")
 
     def content(self, key):
         # what the hover frame shows for key, None while it is loading or when there is nothing

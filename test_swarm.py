@@ -1755,6 +1755,9 @@ class TestWindow(unittest.TestCase):
         self.move(1000, 760)
         wait_for(lambda: self.wlog().count("[chat] hover hidden why=leave") >= n, 5, f"hover hidden {n}")
 
+    def cursor(self):
+        return [l for l in self.wlog().splitlines() if l.startswith("[chat] cursor ")][-1][len("[chat] cursor "):]
+
     def bands(self, im):
         # message rows as (top, bottom, colour) from the left margin, the empty area joins the last
         px, out = im.load(), []
@@ -1794,7 +1797,9 @@ class TestWindow(unittest.TestCase):
         px = im.load()
         wide = [y for y in range(im.height) if sum(px[x, y] == (200, 30, 180) for x in range(im.width)) >= 800]
         self.assertEqual(len(wide), 533, f"full size frame capped at 800, window.log:\n{self.wlog()[-1500:]}")
+        self.assertIn("[chat] cursor kind=image value=hand2", self.wlog())
         self.away(1)
+        wait_for(lambda: self.cursor() == "kind=none value=xterm", 5, "text cursor back")
         time.sleep(0.3)
         im = self.shot(f"{self.root}/post.png")
         px = im.load()
@@ -1832,6 +1837,7 @@ class TestWindow(unittest.TestCase):
         px = im.load()
         below = [y for x in range(im.width) for y in range(bands[3][1] + 1, im.height) if px[x, y] == gold]
         self.assertTrue(below, "replied name in gold inside the frame under the row")
+        self.assertIn("[chat] cursor kind=mention value=hand2", self.wlog())
         maps = [l for l in self.wlog().splitlines() if "[chat] hover mapped" in l]
         self.assertEqual(len(maps), 1, f"mapped once per show {maps}")
         x, y = map(int, maps[0].split("at=")[1].split(","))
@@ -1845,6 +1851,7 @@ class TestWindow(unittest.TestCase):
         self.move(*self.last_light(im, self.bands(im)[4]))
         time.sleep(1)
         self.assertNotIn("hover kind=mention name=nobody", self.wlog(), "nothing earlier means no frame")
+        self.assertEqual(self.cursor(), "kind=none value=xterm", "no hand without a reply")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_code_style_and_hover(self):
@@ -1877,6 +1884,7 @@ class TestWindow(unittest.TestCase):
         for n, (b, (line, name)) in enumerate(zip(bands, want), 1):
             self.move(*self.last_light(im, b))
             wait_for(lambda: f"[chat] hover kind=code {line}" in self.wlog(), 5, f"code hover {line}")
+            self.assertEqual(self.wlog().count("[chat] cursor kind=code value=hand2"), n, "hand over each ref")
             time.sleep(0.3)
             self.shot(str(Path(SHOT).with_name(name)))
             self.away(n)
