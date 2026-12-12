@@ -513,6 +513,7 @@ class Chat:
             self.text.tag_configure("sh:" + kind, foreground=colour)
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
+        self.text.tag_bind("ref", "<Button-1>", self.clicked)
         self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
         for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
             self.text.bind(seq, lambda _e: self.hover.hide("scroll"), add="+")
@@ -899,6 +900,42 @@ class Chat:
             lib.spawn([opener, path], 600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         log(f"open path={path} with={opener}")
 
+    def clicked(self, e):
+        t = self.text
+        token = t.get(*t.tag_prevrange("ref", f"{t.index(f'@{e.x},{e.y}')}+1c"))
+        kind, *_, target = self.lookups.found.get(token) or (None, None)
+        if kind == "file" and self.cfg["click_files"]:
+            threading.Thread(target=self.reveal, args=(target,), daemon=True).start()
+        elif kind == "commit" and self.cfg["click_commits"]:
+            threading.Thread(target=self.browse, args=(target,), daemon=True).start()
+
+    def reveal(self, path):
+        # the file manager selects the file, its folder opens when that fails
+        if lib.WINDOWS:
+            argv = ["explorer", f"/select,{path}"]
+        else:
+            fm = "org.freedesktop.FileManager1"
+            argv = ["gdbus", "call", "--session", "--dest", fm, "--object-path", "/org/freedesktop/FileManager1",
+                    "--method", fm + ".ShowItems", f"['{path.as_uri()}']", ""]
+        try:
+            code = lib.spawn([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], 10, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL).wait(15)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            code = type(e).__name__
+        log(f"open kind=file path={path} with={argv[0]} code={code}")
+        # explorer exits 1 even when it worked
+        if code and not lib.WINDOWS:
+            self.open(str(path.parent))
+
+    def browse(self, sha):
+        remote = (hover.git(self.project, "remote", "get-url", "origin") or "").strip()
+        url = hover.commit_url(remote, sha)
+        if not url:
+            log(f"open refused kind=commit sha={sha} why=no github origin remote={remote or 'none'}")
+            return
+        log(f"open kind=commit sha={sha} url={url}")
+        self.open(url)
+
     def pieces(self, text):
         # a message body as (text or image, tags), shared by chat rows and the mention hover
         parts = re.split(r"`([^`\n]+)`", text) if self.cfg["code_style"] else [text]
@@ -987,7 +1024,7 @@ class Chat:
         got = self.lookups.found.get(key[1])
         if not got:
             return None
-        kind, title, rows = got
+        kind, title, rows, _ = got
         gutter = max(len(g) for g, _, _ in rows) if rows else 0
         # never wider than the screen, the frame and its padding included
         room = (self.tk.winfo_screenwidth() - 2 * 16 - 20) // self.small_mono.measure("0")
