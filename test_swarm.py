@@ -3314,8 +3314,16 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: not pgid_alive(self.pgid), 10, "window exit after stop")
 
     def move(self, x, y):
-        subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y)], env=dict(os.environ, DISPLAY=self.x.display),
-                       timeout=10)
+        env = dict(os.environ, DISPLAY=self.x.display)
+        at = subprocess.run(["xdotool", "getmouselocation", "--shell"], env=env, capture_output=True, text=True,
+                            timeout=10).stdout
+        # older xdotool waits 15 s on --sync when the pointer is already there
+        sync = [] if f"X={x}\nY={y}\n" in at else ["--sync"]
+        subprocess.run(["xdotool", "mousemove", *sync, str(x), str(y)], env=env, timeout=10)
+
+    def click_at(self, x, y):
+        self.move(x, y)
+        subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
 
     def away(self, n):
         # off the window, so the text widget gets a leave
@@ -3440,8 +3448,7 @@ class TestWindow(unittest.TestCase):
         ada, mention = spot(bands[0], colour), spot(bands[2], colour)
         boss = spot(bands[1], (0xff, 0xd7, 0x5f))
         centre = lambda hits: (sum(h[0] for h in hits) // len(hits), sum(h[1] for h in hits) // len(hits))
-        click = lambda hits: subprocess.run(["xdotool", "mousemove", "--sync", *map(str, centre(hits)), "click", "1"],
-                                            env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        click = lambda hits: self.click_at(*centre(hits))
         self.move(*centre(ada))
         wait_for(lambda: self.cursor() == "kind=name value=hand2", 5, "hand over a name")
         self.focus()
