@@ -2,6 +2,7 @@
 import argparse
 import bisect
 import json
+import math
 import os
 import queue
 import re
@@ -57,9 +58,26 @@ def icons():
         return [ImageTk.PhotoImage(im.convert("RGBA").resize((px, px), Image.LANCZOS)) for px in (32, 16)]
 
 
-def at_hits(query, agents):
-    names = sorted(agents, key=str.lower) if not query else emotes.matches(query, agents, inner=True)
+def at_hits(query, recent):
+    # names that start with the query first, the latest speaker first among equals
+    q = query.lower()
+    names = sorted((n for n in recent if q in n.lower()), key=lambda n: not n.lower().startswith(q))
     return ["@" + n for n in names[:POP_CAP]]
+
+
+def spin(key):
+    lo, hi = settings.LIMITS.get(key, (0, 100000))
+    return {"from_": lo, "to": hi, "increment": 0.1 if type(settings.DEFAULTS[key]) is float else 1}
+
+
+def draw_gear(canvas, px, colour):
+    # eight teeth round a hub, drawn so no font has to carry a gear glyph
+    c, pts = px / 2, []
+    for i in range(32):
+        r, a = c * (1 if i % 4 in (1, 2) else 0.7), (i - 0.5) * math.pi / 16
+        pts += [c + r * math.cos(a), c + r * math.sin(a)]
+    canvas.create_polygon(pts, fill=colour, outline="", tags="gear")
+    canvas.create_oval(c * 0.7, c * 0.7, c * 1.3, c * 1.3, fill=WINDOW, outline="")
 
 
 def log(msg):
@@ -355,6 +373,9 @@ class Options:
         self.chat, self.pages = chat, settings.pages()
         self.win = win = tk.Toplevel(chat.tk, bg=WINDOW)
         win.title("swarm options")
+        # a pinned main window would otherwise cover the dialog
+        win.transient(chat.tk)
+        win.attributes("-topmost", chat.pin.get())
         win.geometry("640x420")
         win.columnconfigure(1, weight=1)
         win.rowconfigure(0, weight=1)
@@ -371,9 +392,9 @@ class Options:
             self.frames[page] = self.page(page, keys)
         bar = tk.Frame(win, bg=WINDOW)
         bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
-        for text, fn, side in (("Apply", self.apply, "right"), ("Cancel", self.cancel, "right"),
-                               ("OK", self.ok, "right"), ("Reset to defaults", self.reset, "left")):
-            tk.Button(bar, text=text, command=fn, bg=INPUT, fg=FG, font=self.font, relief="flat", width=len(text) + 2,
+        for text, fn, side, width in (("Apply", self.apply, "right", 8), ("Cancel", self.cancel, "right", 8),
+                                      ("OK", self.ok, "right", 8), ("Reset to defaults", self.reset, "left", 18)):
+            tk.Button(bar, text=text, command=fn, bg=INPUT, fg=FG, font=self.font, relief="flat", width=width,
                       activebackground=PICKED, activeforeground=FG, highlightthickness=0).pack(side=side, padx=(6, 0))
         self.list.bind("<<ListboxSelect>>", lambda _e: self.show(list(self.pages)[self.list.curselection()[0]]))
         win.bind("<Escape>", lambda _e: self.cancel())
@@ -403,8 +424,7 @@ class Options:
             if kind is str:
                 tk.Entry(row, width=24, **look).pack(side="right", padx=(8, 0))
             else:
-                tk.Spinbox(row, from_=0, to=100000, increment=1 if kind is int else 0.1, width=8, buttonbackground=INPUT,
-                           **look).pack(side="right", padx=(8, 0))
+                tk.Spinbox(row, width=8, buttonbackground=INPUT, **spin(key), **look).pack(side="right", padx=(8, 0))
             tk.Label(row, text=label, bg=WINDOW, fg=FG, font=self.font).pack(side="left")
         return f
 
@@ -443,7 +463,7 @@ class Options:
 class Chat:
     def __init__(self, a):
         self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
-        self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, set(), 0, []
+        self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, {}, 0, []
         self.ready, self.cfg = False, settings.load()
         self.starts, self.pictures, self.claimed = [], {}, None
         self.size = self.base = a.font_size
@@ -525,11 +545,12 @@ class Chat:
         tk.Checkbutton(bar, text="pin", variable=self.pin, command=self.toggle_pin, bg=WINDOW, fg=DIM, font=self.small,
                        selectcolor=INPUT, activebackground=WINDOW, activeforeground=FG,
                        highlightthickness=0).pack(side="right", padx=(0, 6))
-        gear = tk.Label(bar, text="options", bg=WINDOW, fg=DIM, font=self.small, cursor="hand2")
-        gear.pack(side="right", padx=(0, 4))
+        gear = tk.Canvas(bar, width=18, height=18, bg=WINDOW, highlightthickness=0, cursor="hand2")
+        draw_gear(gear, 18, DIM)
+        gear.pack(side="right", padx=(0, 6))
         gear.bind("<Button-1>", lambda _e: self.options())
-        gear.bind("<Enter>", lambda _e: gear.configure(fg=FG))
-        gear.bind("<Leave>", lambda _e: gear.configure(fg=DIM))
+        gear.bind("<Enter>", lambda _e: gear.itemconfigure("gear", fill=FG))
+        gear.bind("<Leave>", lambda _e: gear.itemconfigure("gear", fill=DIM))
         self.box = box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
         self.typed = tk.StringVar()
@@ -592,7 +613,7 @@ class Chat:
         at = self.cfg["at_popup"] and re.fullmatch(r"@(\w*)", word)
         colon = self.cfg["emote_popup"] and re.fullmatch(r":(\w{2,})", word)
         if at:
-            query, hits = word, at_hits(at[1], self.agents)
+            query, hits = word, at_hits(at[1], reversed(self.agents))
         else:
             query = colon[1] if colon else None
             hits = emotes.matches(query, self.emotes.codes, inner=True, cap=POP_CAP) if colon else []
@@ -714,7 +735,10 @@ class Chat:
 
     def options(self):
         if self.dialog and self.dialog.win.winfo_exists():
+            self.dialog.win.deiconify()
             self.dialog.win.lift()
+            self.dialog.list.focus_force()
+            log("options raised")
             return
         log("options open")
         self.dialog = Options(self)
@@ -795,7 +819,8 @@ class Chat:
         if to:
             self.colour(to)
         if who not in FIXED:
-            self.agents.add(who)
+            # kept in speaking order, latest last
+            self.agents[who] = self.agents.pop(who, None)
         t, parity = self.text, self.rows % 2
         self.rows += 1
         self.starts.append(int(t.index("end-1c").split(".")[0]))

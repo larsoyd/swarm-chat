@@ -667,21 +667,35 @@ class TestSettings(unittest.TestCase):
 
 
 class TestAtHits(unittest.TestCase):
-    def test_bare_at_lists_every_agent(self):
+    # agents come most recent speaker first
+    def test_bare_at_lists_every_agent_by_recency(self):
         import chat
-        self.assertEqual(chat.at_hits("", {"bob", "Ada", "otter"}), ["@Ada", "@bob", "@otter"])
+        self.assertEqual(chat.at_hits("", ["otter", "bob", "Ada"]), ["@otter", "@bob", "@Ada"])
+
+    def test_prefix_beats_a_more_recent_substring(self):
+        import chat
+        self.assertEqual(chat.at_hits("o", ["scout", "bob", "otter"]), ["@otter", "@scout", "@bob"])
+        self.assertEqual(chat.at_hits("O", ["scout", "oak", "otter"]), ["@oak", "@otter", "@scout"])
 
     def test_letters_filter_prefix_then_substring(self):
         import chat
-        agents = {"ada", "bix", "bob", "otter", "rob"}
-        self.assertEqual(chat.at_hits("b", agents), ["@bix", "@bob", "@rob"])
-        self.assertEqual(chat.at_hits("BO", agents), ["@bob"])
-        self.assertEqual(chat.at_hits("t", agents), ["@otter"])
-        self.assertEqual(chat.at_hits("zz", agents), [])
+        recent = ["rob", "bob", "otter", "bix", "ada"]
+        self.assertEqual(chat.at_hits("b", recent), ["@bob", "@bix", "@rob"])
+        self.assertEqual(chat.at_hits("BO", recent), ["@bob"])
+        self.assertEqual(chat.at_hits("t", recent), ["@otter"])
+        self.assertEqual(chat.at_hits("zz", recent), [])
 
     def test_capped(self):
         import chat
-        self.assertEqual(len(chat.at_hits("", {f"a{i}" for i in range(50)})), chat.POP_CAP)
+        self.assertEqual(len(chat.at_hits("", [f"a{i}" for i in range(50)])), chat.POP_CAP)
+
+
+class TestSpin(unittest.TestCase):
+    def test_spinboxes_follow_limits(self):
+        import chat
+        self.assertEqual(chat.spin("temperature"), {"from_": 0.0, "to": 1.0, "increment": 0.1})
+        self.assertEqual(chat.spin("emote_every"), {"from_": 1, "to": 20, "increment": 1})
+        self.assertEqual(chat.spin("max_subagents"), {"from_": 1, "to": 8, "increment": 1})
 
 
 def code_repo(d):
@@ -1543,14 +1557,18 @@ class TestWindow(unittest.TestCase):
 
     def test_at_popup(self):
         self.start()
-        for who in ("ada", "bix", "bob", "otter"):
+        for who in ("ada", "bix", "bob", "otter", "scout"):
             self.post(who, f"{who} checking in")
-        wait_for(lambda: "shown otter: otter checking in" in self.wlog(), 5, "senders shown")
+        self.post("bix", "and again")
+        wait_for(lambda: "shown bix: and again" in self.wlog(), 5, "senders shown")
         self.focus()
         self.type("hey @")
-        wait_for(lambda: "[chat] popup query=@ shown=4 top=@ada,@bix,@bob" in self.wlog(), 5, "popup for a bare @")
+        wait_for(lambda: "[chat] popup query=@ shown=5 top=@bix,@scout,@otter" in self.wlog(), 5, "popup for a bare @")
         time.sleep(0.5)
-        im, box = self.popup_shot("swarm-at-popup.png")
+        im = self.window_shot(window_ids(self.x.display, "swarm: g")[0], "swarm-at-popup.png")
+        self.assertEqual(im.size, (720, 680), "shot cropped to the window")
+        px = im.load()
+        box = lambda f: [(x, y) for x in range(im.width) for y in range(im.height) if f(px[x, y])]
         px = im.load()
         entry = [y for y in range(im.height) if px[100, y] == (0x24, 0x24, 0x24)]
         picked = [y for y in range(im.height) if px[400, y] == (0x3a, 0x3a, 0x3a)]
@@ -1559,7 +1577,11 @@ class TestWindow(unittest.TestCase):
         self.assertGreater(len(teal), 100, "the picked row shows the clanker badge")
         turbo = [p for p in box(lambda c: c == (120, 120, 120)) if max(picked) < p[1] < min(entry)]
         self.assertGreater(len(turbo), 300, "otter's row shows its job badge")
-        self.type("b")
+        self.keys("BackSpace")
+        self.type("@o")
+        wait_for(lambda: "[chat] popup query=@o shown=3 top=@otter,@scout,@bob" in self.wlog(), 5, "closest name first")
+        self.keys("BackSpace", "BackSpace")
+        self.type("@b")
         wait_for(lambda: "[chat] popup query=@b shown=2 top=@bix,@bob" in self.wlog(), 5, "filtered to b")
         self.type("o")
         wait_for(lambda: "[chat] popup query=@bo shown=1 top=@bob" in self.wlog(), 5, "filtered to bo")
@@ -1568,18 +1590,36 @@ class TestWindow(unittest.TestCase):
         self.type("hi")
         self.sent("hey @bob hi", 1)
         self.type("@t")
-        wait_for(lambda: "[chat] popup query=@t shown=1 top=@otter" in self.wlog(), 5, "substring match")
+        wait_for(lambda: "[chat] popup query=@t shown=2 top=@scout,@otter" in self.wlog(), 5, "substring match")
         self.keys("Tab")
+        n = self.wlog().count("[chat] popup query=@ shown=5")
         self.type("and @")
-        wait_for(lambda: self.wlog().count("[chat] popup query=@ shown=4") == 3, 5, "bare @ again")
+        wait_for(lambda: self.wlog().count("[chat] popup query=@ shown=5") == n + 1, 5, "bare @ again")
         self.keys("Down", "Down", "Return")
-        self.sent("@otter and @bob", 2)
+        self.sent("@scout and @otter", 2)
         self.type("@a")
         wait_for(lambda: "[chat] popup query=@a " in self.wlog(), 5, "popup for @a")
         self.keys("Escape")
         self.type("x")
         self.sent("@ax", 3)
         self.assertNotIn("Traceback", self.wlog())
+
+    def test_at_popup_off_keeps_tab(self):
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"at_popup": False}))
+        self.start()
+        for who in ("ada", "bix", "bob"):
+            self.post(who, f"{who} checking in")
+        wait_for(lambda: "shown bob: bob checking in" in self.wlog(), 5, "senders shown")
+        self.focus()
+        self.type("@")
+        time.sleep(0.5)
+        self.type("b")
+        time.sleep(0.5)
+        self.assertNotIn("[chat] popup", self.wlog())
+        self.keys("Tab")
+        self.type("hi")
+        self.sent("@bix hi", 1)
+        self.assertNotIn("[chat] popup", self.wlog())
 
     def options_window(self):
         wait_for(lambda: window_ids(self.x.display, "swarm options"), 5, "options window")
@@ -1595,6 +1635,24 @@ class TestWindow(unittest.TestCase):
                        timeout=10)
         time.sleep(0.3)
 
+    def window_shot(self, wid, name):
+        path = str(Path(SHOT).with_name(name))
+        subprocess.run(["import", "-display", self.x.display, "-window", wid, path], timeout=20, check=True)
+        from PIL import Image
+        with Image.open(path) as im:
+            return im.convert("RGB")
+
+    def runs(self, im, y, colour):
+        px, out, start = im.load(), [], None
+        for x in range(im.width + 1):
+            hit = x < im.width and px[x, y] == colour
+            if hit and start is None:
+                start = x
+            elif not hit and start is not None:
+                out.append(x - start)
+                start = None
+        return out
+
     def test_options_dialog(self):
         self.qx_fixture(0)
         self.start()
@@ -1603,17 +1661,30 @@ class TestWindow(unittest.TestCase):
         pid = chat_pid(self.pgid)
         cfg = Path(self.env["SWARM_CONFIG"])
         main = window_ids(self.x.display, "swarm: g")[0]
-        self.click(main, -64, -28)
-        wait_for(lambda: "[chat] options open" in self.wlog(), 5, "options opened by the bar label")
+        bar = self.window_shot(main, "swarm-bar.png")
+        gear = [(x, y) for x in range(620, 680) for y in range(640, 670) if bar.getpixel((x, y)) == (0x8c, 0x7f, 0x7f)]
+        self.assertGreater(len(gear), 60, "a solid gear left of pin")
+        xs, ys = [p[0] for p in gear], [p[1] for p in gear]
+        self.click(main, (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
+        wait_for(lambda: "[chat] options open" in self.wlog(), 5, "options opened by the gear")
         opts = self.options_window()
         time.sleep(0.5)
-        self.shot(str(Path(SHOT).with_name("swarm-options-images.png")))
+        im = self.window_shot(opts, "swarm-options-images.png")
+        self.assertEqual(im.size, (640, 420), "shot cropped to the dialog")
+        buttons = self.runs(im, im.height - 13, (0x24, 0x24, 0x24))
+        self.assertEqual(len(buttons), 4, buttons)
+        self.assertEqual(len(set(buttons[1:])), 1, f"OK, Cancel and Apply share a width {buttons}")
         self.keys("Escape")
         wait_for(lambda: not window_ids(self.x.display, "swarm options"), 5, "Esc cancels")
         self.focus()
+        self.type("half typed")
         self.keys("ctrl+comma")
-        wait_for(lambda: self.wlog().count("[chat] options open") == 2, 5, "options opened by Ctrl+comma")
+        wait_for(lambda: self.wlog().count("[chat] options open") == 2, 5, "options opened by Ctrl+comma in the entry")
         opts = self.options_window()
+        self.focus()
+        self.keys("ctrl+comma")
+        wait_for(lambda: "[chat] options raised" in self.wlog(), 5, "a second Ctrl+comma raises the open dialog")
+        self.assertEqual(window_ids(self.x.display, "swarm options"), [opts])
         self.keys("Down")
         wait_for(lambda: "[chat] options page=Mentions" in self.wlog(), 5, "Mentions page")
         self.keys("Tab", "space")
@@ -1622,10 +1693,18 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: cfg.exists(), 5, "Apply writes the config")
         self.assertIs(json.loads(cfg.read_text())["mention_hover"], False)
         self.assertIn(f"[chat] options saved keys=mention_hover path={cfg}", self.wlog())
+        self.click(opts, 40, 93)
+        wait_for(lambda: "[chat] options page=Agents" in self.wlog(), 5, "Agents page by click")
+        time.sleep(0.3)
+        self.window_shot(opts, "swarm-options-agents.png")
+        self.keys("Tab", "Up")
+        self.click(opts, -50, -22)
+        wait_for(lambda: json.loads(cfg.read_text())["emote_every"] == 4, 5, "spinbox steps up by one")
+        self.keys("Tab", "Tab", "Up")
+        self.click(opts, -50, -22)
+        wait_for(lambda: json.loads(cfg.read_text())["temperature"] == 0.6, 5, "temperature steps by 0.1")
         self.click(opts, 40, 55)
         wait_for(lambda: "[chat] options page=Emotes" in self.wlog(), 5, "Emotes page by click")
-        time.sleep(0.3)
-        self.shot(str(Path(SHOT).with_name("swarm-options-emotes.png")))
         self.keys("Tab", "space")
         self.click(opts, -150, -22)
         wait_for(lambda: not window_ids(self.x.display, "swarm options"), 5, "Cancel closes")
