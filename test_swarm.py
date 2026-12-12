@@ -284,13 +284,13 @@ class TestCli(RoomCase):
         self.assertIn("bix: ping", out)
 
     def test_wait_returns_at_once_while_a_boss_line_has_no_reply(self):
-        self.boss_says("@ada status?")
+        self.boss_says("@ADA status?")
         self.boss_says("who owns the docs?")
         self.assertEqual(len(self.read("ada")), 3, "both boss lines and one hint")
         self.assertEqual(len(self.read("bix")), 2)
         self.read("manager")
         run("watch", "--room", self.room, "--wait", "0", env=self.env)
-        for who, cmd, pending in (("ada", "read", "THE_BOSS: @ada status?"), ("ada", "read", "THE_BOSS: @ada status?"),
+        for who, cmd, pending in (("ada", "read", "THE_BOSS: @ADA status?"), ("ada", "read", "THE_BOSS: @ADA status?"),
                                   ("manager", "read", "THE_BOSS: who owns the docs?"),
                                   ("manager", "watch", "THE_BOSS: who owns the docs?")):
             t = time.monotonic()
