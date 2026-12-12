@@ -435,11 +435,15 @@ class Hover:
     def move(self):
         self.top.update_idletasks()
         w, h = self.top.winfo_reqwidth(), self.top.winfo_reqheight()
+        sw, sh = self.top.winfo_screenwidth(), self.top.winfo_screenheight()
+        w, h = min(w, sw), min(h, sh)
         # kept inside the chat window, so it never spills onto the next monitor
         win = self.chat.tk
-        wx, wy = win.winfo_rootx(), win.winfo_rooty()
-        x, y, w, h = hover.place(self.at[0] - wx, self.at[1] - wy, w, h, win.winfo_width(), win.winfo_height())
-        x, y = x + wx, y + wy
+        wx, wy, ww, wh = win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height()
+        x, y, _, _ = hover.place(self.at[0] - wx, self.at[1] - wy, min(w, ww), min(h, wh), ww, wh)
+        # larger than the window it is centred on it instead, still on screen
+        x = wx + x if w <= ww else max(0, min(wx + (ww - w) // 2, sw - w))
+        y = wy + y if h <= wh else max(0, min(wy + (wh - h) // 2, sh - h))
         self.top.geometry(f"{w}x{h}+{x}+{y}")
         self.top.update_idletasks()
         return f"{w}x{h}+{x}+{y}"
@@ -1125,7 +1129,7 @@ class Chat:
         self.text.image_create("end", image=photo, align="bottom")
         self.text.tag_add(row[0], "end-2c")
         self.text.tag_add(tag, "end-2c")
-        self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
+        self.text.tag_bind(tag, "<Button-1>", lambda _e: (self.hover.hide("click"), self.open(path)))
 
     def open(self, path, portal=True):
         opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "open" if lib.MACOS else "xdg-open")
@@ -1303,8 +1307,8 @@ class Chat:
         # what the hover frame shows for key, None while it is loading or when there is nothing
         if key[0] == "image":
             off = 2 * 16
-            w = min(self.cfg["image_hover_max"], self.tk.winfo_width() - off)
-            h = min(self.cfg["image_hover_max"], self.tk.winfo_height() - off)
+            w = min(self.cfg["image_hover_max"], self.tk.winfo_screenwidth() - off)
+            h = min(self.cfg["image_hover_max"], self.tk.winfo_screenheight() - off)
             photo = self.emotes.full(key[1], w, h)
             return photo and ("image", photo, f"path={key[1]} size={photo.width()}x{photo.height()}")
         if key[0] == "mention":
@@ -1338,8 +1342,8 @@ class Chat:
             return None
         kind, title, rows, _ = got
         gutter = max(len(g) for g, _, _ in rows) if rows else 0
-        # never wider than the chat window, the frame and its padding included
-        room = (self.tk.winfo_width() - 2 * 16 - 20) // self.small_mono.measure("0")
+        # never wider than the screen, the frame and its padding included
+        room = (self.tk.winfo_screenwidth() - 2 * 16 - 20) // self.small_mono.measure("0")
         cols = min(CODE_WRAP, room, max([len(title)] + [gutter + 2 * bool(gutter) + len(line) for _, line, _ in rows]))
         lines = [[(hover.clip(title, cols), ("dim",))]]
         for g, line, hot in rows:

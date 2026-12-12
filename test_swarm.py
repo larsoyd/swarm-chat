@@ -3829,9 +3829,9 @@ class TestWindow(unittest.TestCase):
         sync = [] if f"X={x}\nY={y}\n" in at else ["--sync"]
         subprocess.run(["xdotool", "mousemove", *sync, str(x), str(y)], env=env, timeout=10)
 
-    def resize(self, w, h):
+    def resize(self, w, h, x=0, y=0):
         wid = window_ids(self.x.display, "swarm: g")[0]
-        subprocess.run(["xdotool", "windowmove", "--sync", wid, "0", "0", "windowsize", "--sync", wid, str(w), str(h)],
+        subprocess.run(["xdotool", "windowmove", "--sync", wid, str(x), str(y), "windowsize", "--sync", wid, str(w), str(h)],
                        env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
         return wid
 
@@ -3873,7 +3873,6 @@ class TestWindow(unittest.TestCase):
         big = Path(self.root, "big.png")
         Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
         self.start()
-        self.resize(1000, 740)
         swarmlib.post("g", "pixel", "the new look", image=str(big))
         wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
         time.sleep(0.5)
@@ -3896,12 +3895,12 @@ class TestWindow(unittest.TestCase):
         self.assertEqual([y for y in range(0, im.height, 8) if px[600, y] == (200, 30, 180)], [], "frame hidden")
         self.assertNotIn("Traceback", self.wlog())
 
-    def test_image_hover_scales_to_fit_the_chat_window(self):
+    def test_image_hover_keeps_full_size_centred_on_a_small_window(self):
         from PIL import Image
         big = Path(self.root, "big.png")
         Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
         self.start()
-        self.resize(600, 500)
+        self.resize(600, 500, 200, 100)
         swarmlib.post("g", "pixel", "the new look", image=str(big))
         wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
         time.sleep(0.5)
@@ -3910,14 +3909,10 @@ class TestWindow(unittest.TestCase):
         pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
         self.move((min(p[0] for p in pink) + max(p[0] for p in pink)) // 2, min(p[1] for p in pink) + 20)
         wait_for(lambda: f"[chat] hover kind=image path={big} size=" in self.wlog(), 5, "image hover")
-        time.sleep(0.3)
         line = [l for l in self.wlog().splitlines() if "hover kind=image" in l][-1]
-        size, bx, by = line.split(" box=")[1].split("+")
-        bw, bh = map(int, size.split("x"))
-        self.assertTrue(int(bx) >= 0 and int(bx) + bw <= 600 and int(by) >= 0 and int(by) + bh <= 500,
-                        f"inside the 600x500 chat window: {line}")
-        pw, ph = map(int, re.search(r" size=(\d+)x(\d+) ", line).groups())
-        self.assertTrue(pw <= bw - 2 and ph <= bh - 2, f"the whole picture fits the frame: {line}")
+        self.assertIn("size=800x533 box=802x535+", line, "full size, not cut to the window")
+        box = line.split(" box=")[1]
+        self.assertEqual(box, f"802x535+{200 + (600 - 802) // 2}+{100 + (500 - 535) // 2}", "centred on the window")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_mention_hover_and_late_mention_colour(self):
@@ -4215,6 +4210,27 @@ class TestWindow(unittest.TestCase):
             self.assertEqual(seen.read_text().splitlines()[-1], "visible=0", f"hover gone when the opener starts {row}")
             self.assertEqual(self.wlog().count("[chat] hover hidden why=click"), n)
             self.move(1000, 760)
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_image_click_hides_the_hover_before_the_viewer_runs(self):
+        from PIL import Image
+        big = Path(self.root, "big.png")
+        Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
+        seen = Path(self.root, "seen.txt")
+        self.fake_opener(f"echo visible=$(timeout 5 xdotool search --onlyvisible --name '^swarm hover$' | wc -l) >> {seen}")
+        self.start()
+        swarmlib.post("g", "pixel", "the new look", image=str(big))
+        wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/pre.png")
+        px = im.load()
+        pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
+        self.move((min(p[0] for p in pink) + max(p[0] for p in pink)) // 2, min(p[1] for p in pink) + 20)
+        wait_for(lambda: "[chat] hover mapped" in self.wlog(), 5, "image hover shown")
+        subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        wait_for(lambda: seen.exists() and seen.read_text().strip(), 5, "viewer ran")
+        self.assertEqual(seen.read_text().splitlines(), ["visible=0"], "hover gone when the viewer starts")
+        self.assertIn("[chat] hover hidden why=click", self.wlog())
         self.assertNotIn("Traceback", self.wlog())
 
     def test_code_hover_stays_inside_the_chat_window(self):
