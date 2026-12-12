@@ -34,12 +34,14 @@ PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#f
 FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
 FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Liberation Sans", 11
 MONO = "Consolas" if lib.WINDOWS else "Liberation Mono"
-CODE_BG, CODE_FG, LINK, HOT = "#303030", "#e6e6e6", "#7f8ca3", "#2c3442"
+CODE, LINK, HOT = "#b0cce9", "#7f8ca3", "#2c3442"
 HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
 # muted code colours for the dark theme, diffstat bars like git
 SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26a", "name": "#7fb4e0",
-             "add": "#3fb950", "del": "#f85149", "cmd": "#7fb4e0", "flag": "#c49bd6", "path": "#8cc4bc",
-             "val": "#cdbf8a"}
+             "add": "#3fb950", "del": "#f85149"}
+# the same hues lifted for chips on the chat rows, every channel stays light
+CHIP_FG = {"cmd": "#f0dcae", "flag": "#d6b8ec", "str": "#bcd9ac", "num": "#f0b0b0", "path": "#b4e4e4",
+           "val": "#ecc3ac"}
 SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})")
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
@@ -495,7 +497,6 @@ class Chat:
         self.font = tkfont.Font(family=FAMILY, size=self.size)
         self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")
         self.small = tkfont.Font(family=FAMILY, size=9)
-        self.mono = tkfont.Font(family=MONO, size=self.size)
         self.small_mono = tkfont.Font(family=MONO, size=self.size - 2)
         self.build_input(root)
         scroll = self.scrollbar(root)
@@ -515,9 +516,9 @@ class Chat:
             self.entry.bind(seq, lambda _e, n=pages: self.scrolled("scroll", n, "pages"))
         self.text.tag_configure("time", foreground=DIM)
         self.text.tag_configure("note", foreground=DIM)
-        self.text.tag_configure("code", background=CODE_BG, foreground=CODE_FG, font=self.mono)
-        for kind, colour in SYNTAX_FG.items():
-            self.text.tag_configure("s:" + kind, foreground=colour)
+        self.text.tag_configure("code", foreground=CODE, font=self.small_mono)
+        for kind, colour in CHIP_FG.items():
+            self.text.tag_configure("sh:" + kind, foreground=colour)
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
         self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
@@ -734,7 +735,6 @@ class Chat:
         z = self.size / BASE_PT
         self.font.configure(size=self.size)
         self.bold.configure(size=self.size)
-        self.mono.configure(size=self.size)
         self.small_mono.configure(size=self.size - 2)
         pad, gap = round(8 * z), round(4 * z)
         for i, (bg, mention, own) in enumerate(zip((ROW, ALT), MENTION, OWN)):
@@ -743,8 +743,8 @@ class Chat:
                                         lmargin1=pad, lmargin2=pad, rmargin=pad, spacing1=gap, spacing3=gap)
         # row tags would paint over code spans and the selection
         self.text.tag_raise("code")
-        for kind in SYNTAX_FG:
-            self.text.tag_raise("s:" + kind)
+        for kind in CHIP_FG:
+            self.text.tag_raise("sh:" + kind)
         self.text.tag_raise("sel")
 
     def zoom(self, step):
@@ -928,7 +928,7 @@ class Chat:
         if refs:
             self.lookups.request(part, refs)
         tags = ("code",) + (("ref",) if refs else ())
-        return [(piece, tags + (("s:" + kind,) if kind else ())) for piece, kind in hover.shell(part) or [(part, None)]]
+        return [(piece, tags + (("sh:" + kind,) if kind else ())) for piece, kind in hover.shell(part) or [(part, None)]]
 
     def linked(self, token):
         ranges = self.text.tag_ranges("ref")
@@ -1012,15 +1012,15 @@ class Chat:
     def measure(self, piece, tags):
         if not isinstance(piece, str):
             return piece.width()
-        font = self.mono if "code" in tags else self.bold if any(t.startswith("n:") for t in tags) else self.font
+        font = self.small_mono if "code" in tags else self.bold if any(t.startswith("n:") for t in tags) else self.font
         return font.measure(piece)
 
     def dress(self, row):
         # the hover text gets the chat's tags for code chips and names
         t = self.hover.text
-        t.tag_configure("code", background=CODE_BG, foreground=CODE_FG, font=self.mono)
-        for kind in SYNTAX_FG:
-            t.tag_raise("s:" + kind)
+        t.tag_configure("code", foreground=CODE, font=self.small_mono)
+        for kind, colour in CHIP_FG.items():
+            t.tag_configure("sh:" + kind, foreground=colour)
         for _, tags in row:
             for name in (n[2:] for n in tags if n.startswith("n:")):
                 if name in self.colours:
