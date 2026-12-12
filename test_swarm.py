@@ -597,6 +597,25 @@ class TestClock(unittest.TestCase):
                          ["12:07 ", "9:30 ", "12:00 ", "1:05 ", "11:59 "])
 
 
+class TestWaitReady(unittest.TestCase):
+    def test_ready_line_split_across_writes_still_counts(self):
+        import importlib.machinery
+        import threading
+        cli = importlib.machinery.SourceFileLoader("swarm_cli", SWARM).load_module()
+        d = tempfile.mkdtemp(prefix="swarm-ready-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        log = Path(d, "window.log")
+        log.write_bytes(b"[chat] start\n[chat] rea")
+
+        def finish():
+            time.sleep(0.5)
+            with log.open("ab") as f:
+                f.write(b"dy messages=0\n")
+        threading.Thread(target=finish).start()
+        proc = type("P", (), {"poll": lambda self: None, "pid": 0})()
+        cli.wait_ready(proc, log, 0)
+
+
 class TestSettings(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="swarm-cfg-")

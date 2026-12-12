@@ -21,12 +21,15 @@ WINDOW = [sys.executable, "window"] if FROZEN else [sys.executable, str(HERE / "
 
 def wait_ready(proc, path, offset):
     deadline = time.monotonic() + 15
+    tail = b""
     with path.open("rb") as log:
         log.seek(offset)
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 sys.exit(f"[swarm] window exited rc={proc.returncode} log={path}")
-            if any(line.startswith(b"[chat] ready messages=") for line in log):
+            # a half written last line waits for the rest
+            *lines, tail = (tail + log.read()).split(b"\n")
+            if any(line.startswith(b"[chat] ready messages=") for line in lines):
                 print("[swarm] window ready")
                 return
             time.sleep(0.1)
