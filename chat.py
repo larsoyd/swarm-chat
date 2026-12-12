@@ -632,7 +632,7 @@ class Chat:
                              selectbackground=SELECT, inactiveselectbackground=SELECT, selectforeground="")
         self.entry.pack(fill="x", padx=6)
         self.lines = 1
-        self.hint = tk.Label(box, text="Send message as THE_BOSS...", bg=INPUT, fg=HINT, font=self.font)
+        self.hint = tk.Label(box, text=f"Send message as {lib.BOSS_NAME}...", bg=INPUT, fg=HINT, font=self.font)
         self.hint.bind("<Button-1>", lambda _e: self.entry.focus_set())
         self.entry.bind("<<Modified>>", self.changed)
         self.entry.bind("<Configure>", lambda _e: self.fit())
@@ -1002,7 +1002,7 @@ class Chat:
         t, parity = self.text, self.rows % 2
         self.rows += 1
         self.starts.append(int(t.index("end-1c").split(".")[0]))
-        hot = to == lib.BOSS or re.search(r"(?i)@(the_)?boss\b", m["text"])
+        hot = to == lib.BOSS or lib.BOSS_AT.search(m["text"])
         row = (f"own{parity}" if who == lib.BOSS else f"mention{parity}" if hot else f"row{parity}",)
         t.configure(state="normal")
         t.insert("end", clock(m["ts"]), ("time",) + row)

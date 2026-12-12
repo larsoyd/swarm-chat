@@ -9,6 +9,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import settings
+
 WINDOWS = os.name == "nt"
 MACOS = sys.platform == "darwin"
 if WINDOWS:
@@ -21,7 +23,10 @@ else:
 MAX_TEXT = 400
 SYSTEM = "swarm"
 BOSS = "boss"
-BOSS_NAME = "THE_BOSS"
+BOSS_NAME = settings.load()["boss_name"]
+# the room file keeps the id, THE_BOSS stays an alias when the user picks a name
+BOSS_ALIASES = {BOSS, "the_boss", BOSS_NAME.lower()}
+BOSS_AT = re.compile(rf"@(?:{'|'.join(map(re.escape, BOSS_ALIASES))})\b", re.I)
 
 
 def label(name):
@@ -29,7 +34,7 @@ def label(name):
 
 
 def ident(name):
-    return BOSS if name and name.lower() in (BOSS, BOSS_NAME.lower()) else name
+    return BOSS if name and name.lower() in BOSS_ALIASES else name
 
 
 def command(path, frozen, windows=WINDOWS):
@@ -164,7 +169,7 @@ def line(m):
 
 
 def addressed(m):
-    text = re.sub(r"@(?i:boss)\b", "@" + BOSS_NAME, m["text"])
+    text = BOSS_AT.sub("@" + BOSS_NAME, m["text"])
     to = m.get("to") and label(m["to"])
     if not to or re.match(rf"@{re.escape(to)}\b", text):
         return text

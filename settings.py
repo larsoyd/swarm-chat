@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 # key: (default, options page, label), the options dialog is built from this table
@@ -26,6 +27,7 @@ SPEC = {
     "chat_delay": (True, "Chat", "Agent lines appear after a short typing delay"),
     "chat_delay_min_ms": (300, "Chat", "Shortest typing delay in ms"),
     "chat_delay_max_ms": (2000, "Chat", "Longest typing delay in ms"),
+    "boss_name": ("THE_BOSS", "You", "Your name in the room, 1 to 25 letters, digits or _"),
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every": (1, 20), "temperature": (0.0, 1.0),
@@ -33,6 +35,8 @@ LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every":
           "chat_delay_max_ms": (0, 10000)}
 # key: allowed values, the options dialog shows these as a dropdown
 CHOICES = {}
+# key: the whole text must match, anything else keeps the default, the room's own names stay taken
+PATTERNS = {"boss_name": r"(?!(?i:swarm|manager)$)[A-Za-z0-9_]{1,25}"}
 log = logging.getLogger("swarm.cfg")
 
 
@@ -64,6 +68,8 @@ def valid(key, value):
     if kind is float and type(value) is int:
         value = float(value)
     if type(value) is not kind or value not in CHOICES.get(key, (value,)):
+        return DEFAULTS[key]
+    if key in PATTERNS and not re.fullmatch(PATTERNS[key], value):
         return DEFAULTS[key]
     lo, hi = LIMITS.get(key, (value, value))
     return min(max(value, lo), hi) if kind is not bool else value

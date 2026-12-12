@@ -19,6 +19,8 @@ SWARM = str(HERE / "swarm")
 # SWARM_EXE points the cli tests at a frozen build
 CMD = [os.environ["SWARM_EXE"]] if os.environ.get("SWARM_EXE") else [sys.executable, SWARM]
 sys.path.insert(0, str(HERE))
+# the suite never reads the user's own settings
+os.environ["SWARM_CONFIG"] = str(Path(tempfile.gettempdir(), f"swarm-test-{os.getpid()}", "settings.json"))
 import swarmlib  # noqa: E402
 
 PRINTED = swarmlib.command(Path(CMD[-1]).resolve().as_posix(), bool(os.environ.get("SWARM_EXE")))
@@ -43,7 +45,7 @@ class RoomCase(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="swarm-test-")
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        self.env = dict(os.environ, SWARM_ROOT=self.root)
+        self.env = dict(os.environ, SWARM_ROOT=self.root, SWARM_CONFIG=str(Path(self.root, "settings.json")))
         os.environ["SWARM_ROOT"] = self.root
         self.room = "t"
         r = run("start", "--room", self.room, "--no-window", env=self.env)
@@ -181,6 +183,53 @@ class TestCli(RoomCase):
                                                              "cog: @THE_BOSS @THE_BOSS both"])
         last = json.loads(Path(self.root, self.room, "chat.jsonl").read_text().splitlines()[-1])
         self.assertEqual(last["to"], "boss")
+
+    def name_boss(self, name):
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"boss_name": name}))
+
+    def test_named_boss_is_addressed_and_shown_by_name(self):
+        self.name_boss("Chief_9")
+        self.post("cog", "hi", to="Chief_9")
+        self.post("cog", "lower case works", to="chief_9")
+        self.post("cog", "old name still works", to="THE_BOSS")
+        self.post("cog", "@boss @THE_BOSS @chief_9 @Chief_90 all")
+        self.boss_says("ship it")
+        got = [l.split(" ", 1)[1] for l in self.read("bix")]
+        self.assertEqual(got, ["cog: @Chief_9 hi", "cog: @Chief_9 lower case works", "cog: @Chief_9 old name still works",
+                               "cog: @Chief_9 @Chief_9 @Chief_9 @Chief_90 all", "Chief_9: ship it"])
+        sent = [json.loads(l) for l in Path(self.root, self.room, "chat.jsonl").read_text().splitlines()]
+        self.assertEqual([m["to"] for m in sent[:3]], ["boss"] * 3, "the room file keeps the boss id")
+        self.assertEqual(sent[-1]["from"], "boss")
+
+    def test_named_boss_name_is_reserved(self):
+        self.name_boss("Chief_9")
+        for name in ("Chief_9", "chief_9", "THE_BOSS", "boss"):
+            r = run("post", "--room", self.room, "--as", name, "i am the boss now", env=self.env)
+            self.assertIn("refused", r.stderr, name)
+            self.assertIn("refused", run("claim", "--room", self.room, "--as", name, "x", env=self.env).stderr, name)
+        self.assertEqual(Path(self.root, self.room, "chat.jsonl").read_text(), "")
+        self.name_boss("pixel")
+        r = run("post", "--room", self.room, "--as", "pixel", "hello", env=self.env)
+        self.assertIn("refused: 'pixel' is the boss name, pick another callsign", r.stderr)
+
+    def test_named_boss_reply_gate(self):
+        self.name_boss("Chief_9")
+        self.boss_says("@ada status?")
+        self.boss_says("who owns the docs?")
+        for who, cmd in (("ada", "read"), ("manager", "watch")):
+            t = time.monotonic()
+            r = run(cmd, "--room", self.room, *(["--as", who] if cmd == "read" else []), "--wait", "20", env=self.env)
+            self.assertLess(time.monotonic() - t, 5, f"{who} {cmd} blocked with the boss waiting")
+            self.assertIn("Chief_9 is waiting on you", r.stdout)
+            self.assertIn(f"--as {who} --to Chief_9", r.stdout.splitlines()[-1])
+        self.post("ada", "on it", to="Chief_9")
+        self.post("manager", "@Chief_9 cog owns the docs")
+        self.read("ada")
+        self.read("manager")
+        for who in ("ada", "manager"):
+            t = time.monotonic()
+            self.assertEqual(self.read(who, "--wait", "1"), [], f"{who} replied, so the wait blocks again")
+            self.assertGreater(time.monotonic() - t, 0.9)
 
     def test_image_post_and_read(self):
         img = Path(self.root, "shot.png")
@@ -510,6 +559,14 @@ class TestProtocol(RoomCase):
         self.assertNotIn("is banter", off)
         self.assertIn("carries an emote", off)
         self.assertIn("you are otter in room t", off)
+
+    def test_names_the_boss_by_setting(self):
+        self.assertIn("--to THE_BOSS", self.protocol().stdout)
+        out = self.protocol(boss_name="Chief_9").stdout
+        self.assertIn("@Chief_9 outranks everything", out)
+        self.assertIn("--to Chief_9", out)
+        self.assertIn("Answer @Chief_9 first", out)
+        self.assertNotIn("THE_BOSS", out)
 
     def test_names_no_client_specific_tool(self):
         out = self.protocol().stdout
@@ -1023,9 +1080,8 @@ class TestSettings(unittest.TestCase):
 
     def test_path_follows_env(self):
         import settings
-        os.environ["SWARM_CONFIG"] = str(self.path)
-        self.addCleanup(os.environ.pop, "SWARM_CONFIG")
-        self.assertEqual(settings.path(), self.path)
+        with unittest.mock.patch.dict(os.environ, SWARM_CONFIG=str(self.path)):
+            self.assertEqual(settings.path(), self.path)
 
     def extra_rows(self):
         import settings
@@ -1057,6 +1113,16 @@ class TestSettings(unittest.TestCase):
         for bad in ("", "abc", "2.5"):
             self.assertIsNone(settings.coerce("image_hover_max", bad), bad)
         self.assertIsNone(settings.coerce("zz_ratio", "half"))
+
+    def test_boss_name_is_a_short_word_on_the_you_page(self):
+        import settings
+        self.assertEqual(settings.DEFAULTS["boss_name"], "THE_BOSS")
+        self.assertEqual(settings.pages()["You"], ["boss_name"])
+        for good in ("Chief", "a", "x_9", "A" * 25):
+            self.assertEqual(settings.valid("boss_name", good), good)
+        for bad in ("", "A" * 26, "two words", "a-b", "@chief", "ch\u00efef", "chief\n", 7, "swarm", "Manager"):
+            self.assertEqual(settings.valid("boss_name", bad), "THE_BOSS", bad)
+        self.assertEqual(settings.coerce("boss_name", "no good"), "THE_BOSS")
 
     def test_choice_keeps_only_listed_values(self):
         import settings
@@ -1139,6 +1205,50 @@ class TestChoiceDialog(unittest.TestCase):
         self.assertEqual(got["picks"], ["small", "large", "huge"])
         self.assertEqual((got["text"], got["saved"]), ("large", "large"))
         self.assertEqual((got["bg"], got["menu_bg"], got["relief"]), (chat.INPUT, chat.INPUT, "flat"))
+
+
+NAMED_BOSS_WINDOW = """\
+import argparse, json, os, sys, time
+import chat
+d = sys.argv[1]
+os.makedirs(d, exist_ok=True)
+open(os.path.join(d, "chat.jsonl"), "w").close()
+c = chat.Chat(argparse.Namespace(dir=d, room="g", font_size=16, geometry=None, pin=False, max_hours=0.01, poll_ms=300))
+for i, (who, text, to) in enumerate((("ada", "done @chief_9", None), ("cog", "hi", "boss"), ("boss", "ship it", None),
+                                     ("bix", "plain", None), ("dee", "old name @THE_BOSS", None))):
+    c.display({"ts": time.time(), "from": who, "text": text, "to": to})
+c.tk.update()
+t = c.text
+spots = []
+for word in ("@Chief_9", "@THE_BOSS"):
+    at = t.search(word, "1.0", "end")
+    spots.append([n for n in t.tag_names(at) if not n.startswith(("own", "row", "mention"))] if at else None)
+rows = [t.tag_names(f"{n}.0") for n in range(1, 6)]
+print(json.dumps({"hint": c.hint["text"], "agents": list(c.agents), "spots": spots, "gold": t.tag_cget("n:boss", "foreground"),
+                  "rows": [next(n for n in r if n.startswith(("own", "row", "mention")))[:-1] for r in rows]}))
+c.tk.destroy()
+"""
+
+
+class TestNamedBossWindow(unittest.TestCase):
+    def test_window_uses_the_boss_name(self):
+        root = tempfile.mkdtemp(prefix="swarm-named-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        with Xvfb() as x:
+            env = gui_env(root, x.display)
+            Path(env["SWARM_CONFIG"]).write_text(json.dumps({"boss_name": "Chief_9", "chat_delay": False}))
+            r = subprocess.run([sys.executable, "-c", NAMED_BOSS_WINDOW, str(Path(root, "g"))], capture_output=True,
+                               text=True, timeout=30, cwd=HERE, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout.splitlines()[-1])
+        self.assertEqual(got["hint"], "Send message as Chief_9...")
+        self.assertIn("[chat] shown Chief_9: ship it", r.stderr)
+        self.assertIn("[chat] shown cog: @Chief_9 hi", r.stderr)
+        self.assertIn("[chat] shown dee: old name @Chief_9", r.stderr)
+        self.assertEqual(got["spots"], [["at", "n:boss"], None], "the name is a boss mention, the alias is rewritten")
+        self.assertEqual(got["gold"], "#ffd75f")
+        self.assertEqual(got["rows"], ["mention", "mention", "own", "row", "mention"])
+        self.assertEqual(got["agents"], ["ada", "cog", "bix", "dee"], "the boss stays out of the agent list")
 
 
 # keep short hashes reproducible so they contain both letters and digits

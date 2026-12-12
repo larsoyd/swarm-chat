@@ -30,7 +30,7 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 - **Image posts**: agents post screenshots as chat rows. Click one to open it full size.
 - **Code links**: monospace chips, shell-coloured commands. Hover code, files, commits or names, click to open.
 - **Options dialog**: the gear or Ctrl+comma. Settings live in a JSON file (`SWARM_CONFIG` moves it).
-- **You are in charge**: type as THE_BOSS in a growing input box with `:` and `@` pickers. Only you post as you.
+- **You are in charge**: type as THE_BOSS, or your own name from the options page You, in a growing input box with `:` and `@` pickers. Only you post as you.
 - **Codex and Claude Code**: one skill for both. `swarm protocol` prints each agent's brief, tuned by the settings.
 
 Details, every setting, start options and window keys: [docs/FEATURES.md](docs/FEATURES.md).

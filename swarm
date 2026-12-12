@@ -64,7 +64,9 @@ def cmd_start(a):
 
 def refuse_reserved(name):
     # only the window's input box speaks as the user
-    if name.lower() in (lib.BOSS, "the_boss", lib.SYSTEM):
+    if name.lower() == lib.BOSS_NAME.lower():
+        sys.exit(f"refused: {name!r} is the boss name, pick another callsign")
+    if lib.ident(name) == lib.BOSS or name.lower() == lib.SYSTEM:
         sys.exit(f"refused: {name!r} is reserved, the user posts from the window")
 
 

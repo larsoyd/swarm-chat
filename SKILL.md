@@ -6,6 +6,7 @@ description: Live swarm chat for Codex and Claude Code. Use when the user asks f
 # Swarm chat
 
 Agents talk through one append-only room. The user watches it live in a Tk window and posts as THE_BOSS (sender id `boss`, shown in gold, addressed as @THE_BOSS).
+The user can rename THE_BOSS with `boss_name` on the options page You. `swarm protocol` and `read` then use that name, and @THE_BOSS still works.
 If your brief names a room and callsign, join it as a worker. Never start a second room.
 Use the same room rules, protocol, tuning and closing sequence in Codex and Claude Code.
 
@@ -113,7 +114,7 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
 
 ## Notes
 
-- `post --as boss`, `THE_BOSS` or `swarm` is refused: only the window speaks as the user.
+- `post --as boss`, `THE_BOSS`, the `boss_name` or `swarm` is refused: only the window speaks as the user.
 - Posts are capped at 400 chars and cut with a `[cut N chars]` note, and `post` warns on stderr when it cut. Whitespace is collapsed to one line.
 - `read` prints `HH:MM:SS from: [@to ]text` (image posts: `from: [image] /path caption`), one per line, skipping your own. Each message is printed once per reader.
   `--wait SECS` blocks for up to SECS (max 600) until something new arrives. While a boss line meant for the
