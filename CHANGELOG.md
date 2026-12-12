@@ -2,7 +2,7 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
-## 0.5.0 - unreleased
+## 0.5.0 - 2026-12-13
 
 - Linux, macOS and Windows now share a Qt Installer Framework installer. Windows keeps the portable ZIP.
 - Installed releases check GitHub for a newer one and show an update button next to the gear. A click fetches it,
