@@ -752,10 +752,46 @@ class TestHover(unittest.TestCase):
 
     def test_place_by_cursor_flips_at_edges(self):
         place = self.h.place
-        self.assertEqual(place(100, 100, 300, 200, 1024, 768), (116, 116))
-        self.assertEqual(place(900, 100, 300, 200, 1024, 768), (584, 116), "flips left at the right edge")
-        self.assertEqual(place(100, 700, 300, 200, 1024, 768), (116, 484), "flips up at the bottom")
-        self.assertEqual(place(100, 300, 300, 760, 1024, 768), (116, 0), "too tall pins to the top")
+        self.assertEqual(place(100, 100, 300, 200, 1024, 768), (116, 116, 300, 200))
+        self.assertEqual(place(900, 100, 300, 200, 1024, 768), (584, 116, 300, 200), "flips left at the right edge")
+        self.assertEqual(place(100, 700, 300, 200, 1024, 768), (116, 484, 300, 200), "flips up at the bottom")
+        self.assertEqual(place(100, 300, 300, 760, 1024, 768), (116, 0, 300, 760), "too tall pins to the top")
+        self.assertEqual(place(100, 100, 908, 652, 1024, 768), (116, 116, 908, 652), "an exact fit stays put")
+        self.assertEqual(place(400, 100, 900, 200, 1024, 768), (0, 116, 900, 200), "wide frame pinned left")
+        self.assertEqual(place(400, 100, 1300, 900, 1024, 768), (0, 0, 1024, 768), "capped to the screen")
+
+    def test_clip_with_ellipsis(self):
+        self.assertEqual(self.h.clip("abcdef", 4), "abc\u2026")
+        self.assertEqual(self.h.clip("abcd", 4), "abcd")
+        self.assertEqual(self.h.clip("a\tb", 8), "a   b", "tabs expand first")
+
+    def test_syntax_tokens(self):
+        got = self.h.syntax('def tokenize(s):  # split "x" 42')
+        self.assertEqual(got, [("def", "kw"), (" ", None), ("tokenize", "name"), ("(s):  ", None),
+                               ('# split "x" 42', "com")])
+        got = self.h.syntax("x = 'a#b' + 12.5 if y else None  // c")
+        self.assertEqual(got, [("x = ", None), ("'a#b'", "str"), (" + ", None), ("12.5", "num"), (" ", None),
+                               ("if", "kw"), (" y ", None), ("else", "kw"), (" ", None), ("None", "kw"), ("  ", None),
+                               ("// c", "com")])
+        self.assertEqual(self.h.syntax("class Chat:"), [("class", "kw"), (" ", None), ("Chat", "name"), (":", None)])
+        self.assertEqual(self.h.syntax("x2 = ifdef"), [("x2 = ifdef", None)], "words inside names stay plain")
+
+    def test_stat_bars(self):
+        self.assertEqual(self.h.stat(" src/lex.py | 31 +++++---"),
+                         [(" src/lex.py | 31 ", None), ("+++++", "add"), ("---", "del")])
+        self.assertEqual(self.h.stat(" 1 file changed, 31 insertions(+)"), [(" 1 file changed, 31 insertions(+)", None)])
+        self.assertEqual(self.h.stat(" a-b.py | 2 --"), [(" a-b.py | 2 ", None), ("--", "del")])
+
+    def test_wrap_segments_by_width(self):
+        measure = lambda piece, tag: len(piece) * (2 if tag == "b" else 1)
+        got = self.h.wrap([("1:05 ", "dim"), ("ann:", "b"), (" one two three four", None)], measure, 18)
+        self.assertEqual(got, [[("1:05 ", "dim"), ("ann:", "b"), (" one ", None)], [("two three four", None)]])
+        self.assertEqual(self.h.wrap([("short", None)], measure, 16), [[("short", None)]])
+        self.assertEqual(self.h.wrap([("abcdefghijkl", None)], measure, 5), [[("abcde", None)], [("fghij", None)],
+                                                                             [("kl", None)]], "long words break")
+        img = object()
+        got = self.h.wrap([("ab cd ", None), (img, ()), (" ef", None)], lambda p, t: 6 if p is img else len(p), 10)
+        self.assertEqual(got, [[("ab cd ", None)], [(img, ()), (" ef", None)]], "images wrap whole")
 
     def repo(self):
         d = Path(tempfile.mkdtemp(prefix="swarm-repo-"))
@@ -768,6 +804,9 @@ class TestHover(unittest.TestCase):
         self.assertEqual((kind, title, len(rows)), ("file", "src/lex.py:20", 12))
         self.assertEqual(rows[0], ("15", "x15 = 15", False))
         self.assertEqual([r[1] for r in rows if r[2]], ["x20 = 20"])
+        (d / "src" / "wide.py").write_text("y = '" + "w" * 300 + "'\n")
+        _, _, rows = self.h.lookup(d, self.h.candidates("src/wide.py"))
+        self.assertEqual((len(rows[0][1]), rows[0][1][-1]), (self.h.WIDE, "\u2026"), "long lines end in an ellipsis")
         kind, title, rows = self.h.lookup(d, self.h.candidates("lex.py"))
         self.assertEqual((kind, title, rows[0]), ("file", "src/lex.py", ("1", "x1 = 1", False)), "bare name found")
         self.assertIsNone(self.h.lookup(d, self.h.candidates("../../etc/passwd")), "stays under the project")
@@ -788,6 +827,17 @@ class TestHover(unittest.TestCase):
         self.assertEqual((kind, title), ("def", "src/lex.py:30"))
         self.assertEqual([r[1] for r in rows if r[2]], ["def tokenize(s):"])
         self.assertIsNone(self.h.lookup(d, self.h.candidates("nothing_here")))
+        (d / "src" / "fit.py").write_text("def fit_size(w):\n    pass\n\n\ndef fit(path):\n    pass\n")
+        subprocess.run(["git", "-C", str(d), "add", "."], check=True, timeout=10)
+        self.assertEqual(self.h.lookup(d, self.h.candidates("fit"))[1], "src/fit.py:5", "whole word only")
+
+    def test_lookup_prefers_the_shortest_path(self):
+        d, _ = self.repo()
+        (d / "src" / "deep" / "x").mkdir(parents=True)
+        (d / "src" / "deep" / "x" / "lex.py").write_text("deep = 1\n")
+        subprocess.run(["git", "-C", str(d), "add", "."], check=True, timeout=10)
+        self.assertEqual(self.h.lookup(d, self.h.candidates("lex.py"))[1], "src/lex.py")
+        self.assertEqual(self.h.lookup(d, self.h.candidates("x/lex.py"))[1], "src/deep/x/lex.py")
 
 
 class TestBadges(unittest.TestCase):
@@ -1063,10 +1113,13 @@ class TestWindow(unittest.TestCase):
             "7tv": {"TopHat": [(d / "hat.png").as_uri(), True]}}})
 
     def shot(self, path):
+        # the saved file is cropped to what is drawn, the returned image keeps screen coordinates
         subprocess.run(["import", "-display", self.x.display, "-window", "root", path], timeout=20, check=True)
         from PIL import Image
         with Image.open(path) as im:
-            return im.convert("RGB")
+            im = im.convert("RGB")
+        im.crop(im.convert("L").point(lambda v: v > 0 and 255).getbbox()).save(path)
+        return im
 
     def columns(self, im, pred):
         px = im.load()
@@ -1760,6 +1813,9 @@ class TestWindow(unittest.TestCase):
         self.move(1000, 760)
         wait_for(lambda: self.wlog().count("[chat] hover hidden why=leave") >= n, 5, f"hover hidden {n}")
 
+    def cursor(self):
+        return [l for l in self.wlog().splitlines() if l.startswith("[chat] cursor ")][-1][len("[chat] cursor "):]
+
     def bands(self, im):
         # message rows as (top, bottom, colour) from the left margin, the empty area joins the last
         px, out = im.load(), []
@@ -1799,7 +1855,9 @@ class TestWindow(unittest.TestCase):
         px = im.load()
         wide = [y for y in range(im.height) if sum(px[x, y] == (200, 30, 180) for x in range(im.width)) >= 800]
         self.assertEqual(len(wide), 533, f"full size frame capped at 800, window.log:\n{self.wlog()[-1500:]}")
+        self.assertIn("[chat] cursor kind=image value=hand2", self.wlog())
         self.away(1)
+        wait_for(lambda: self.cursor() == "kind=none value=xterm", 5, "text cursor back")
         time.sleep(0.3)
         im = self.shot(f"{self.root}/post.png")
         px = im.load()
@@ -1807,8 +1865,10 @@ class TestWindow(unittest.TestCase):
         self.assertNotIn("Traceback", self.wlog())
 
     def test_mention_hover_and_late_mention_colour(self):
+        import chat
+        self.emote_fixture()
         self.start()
-        self.post("boss", "ship the parser first")
+        self.post("boss", "ship the parser first `lex.py` catJAM")
         self.post("ada", "@zed check this")
         wait_for(lambda: "shown ada: @zed check this" in self.wlog(), 5, "early mention")
         time.sleep(0.5)
@@ -1835,8 +1895,17 @@ class TestWindow(unittest.TestCase):
         time.sleep(0.3)
         im = self.shot(str(Path(SHOT).with_name("swarm-hover-mention.png")))
         px = im.load()
-        below = [y for x in range(im.width) for y in range(bands[3][1] + 1, im.height) if px[x, y] == gold]
-        self.assertTrue(below, "replied name in gold inside the frame under the row")
+        under = lambda f: [y for x in range(im.width) for y in range(bands[3][1] + 1, im.height) if f(px[x, y])]
+        self.assertTrue(under(lambda p: p == gold), "replied name in gold inside the frame under the row")
+        code_bg = tuple(int(chat.CODE_BG[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertGreater(len(under(lambda p: p == code_bg)), 200, "code chip styled like the chat row")
+        self.assertGreater(len(under(MAGENTA)), 100, "emote drawn as an image")
+        self.assertIn("[chat] cursor kind=mention value=hand2", self.wlog())
+        maps = [l for l in self.wlog().splitlines() if "[chat] hover mapped" in l]
+        self.assertEqual(len(maps), 1, f"mapped once per show {maps}")
+        x, y = map(int, maps[0].split("at=")[1].split(","))
+        self.assertTrue(0 <= x < 1024 and 0 <= y < 768, f"mapped on screen {maps}")
+        self.assertNotIn("-10000", self.wlog())
         self.away(1)
         self.post("cog", "@nobody around?")
         wait_for(lambda: "shown cog:" in self.wlog(), 5, "row without a reply")
@@ -1845,6 +1914,7 @@ class TestWindow(unittest.TestCase):
         self.move(*self.last_light(im, self.bands(im)[4]))
         time.sleep(1)
         self.assertNotIn("hover kind=mention name=nobody", self.wlog(), "nothing earlier means no frame")
+        self.assertEqual(self.cursor(), "kind=none value=xterm", "no hand without a reply")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_code_style_and_hover(self):
@@ -1858,11 +1928,13 @@ class TestWindow(unittest.TestCase):
         self.post("bix", "it is `tokenize`")
         self.post("cog", f"landed in {head[:9]}")
         self.post("dee", "see lex.py:30")
-        wait_for(lambda: self.wlog().count("[chat] lookup ") >= 4, 10, "lookups")
+        (repo / "src" / "wide.py").write_text("wide = '" + "w" * 300 + "'  # far\n")
+        self.post("eve", "and `src/wide.py`")
+        wait_for(lambda: self.wlog().count("[chat] lookup ") >= 5, 10, "lookups")
         time.sleep(0.5)
         im = self.shot(str(Path(SHOT).with_name("swarm-code.png")))
         px, bands = im.load(), self.bands(im)
-        self.assertEqual(len(bands), 5, f"four rows and the empty area {bands}")
+        self.assertEqual(len(bands), 5, f"five rows, the last joins the empty area {bands}")
         code_bg = tuple(int(chat.CODE_BG[i:i + 2], 16) for i in (1, 3, 5))
         self.assertGreater(sum(px[x, y] == code_bg for x in range(700) for y in range(bands[0][0], bands[0][1])), 500,
                            "code span has its own background")
@@ -1870,15 +1942,28 @@ class TestWindow(unittest.TestCase):
         for b in bands[2:4]:
             run = max(sum(1 for x in range(150, 700) if px[x, y] == dim) for y in range(b[0], b[1]))
             self.assertGreater(run, 40, f"bare ref underlined in row {b}")
-        want = [("ref=src/lex.py:20 kind=file title=src/lex.py:20 lines=12", "swarm-hover-code-file.png"),
-                ("ref=tokenize kind=def title=src/lex.py:30 lines=", "swarm-hover-code-def.png"),
-                (f"ref={head[:9]} kind=commit title={head[:7]} t ", "swarm-hover-commit.png"),
-                ("ref=lex.py:30 kind=file title=src/lex.py:30 lines=", "swarm-hover-bare-file.png")]
-        for n, (b, (line, name)) in enumerate(zip(bands, want), 1):
+        rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+        want = [("ref=src/lex.py:20 kind=file title=src/lex.py:20 lines=12 font=14", "swarm-hover-code-file.png", None),
+                ("ref=tokenize kind=def title=src/lex.py:30 lines=", "swarm-hover-code-def.png", chat.SYNTAX_FG["kw"]),
+                (f"ref={head[:9]} kind=commit title={head[:7]} t ", "swarm-hover-commit.png", chat.SYNTAX_FG["add"]),
+                ("ref=lex.py:30 kind=file title=src/lex.py:30 lines=", "swarm-hover-bare-file.png",
+                 chat.SYNTAX_FG["name"]),
+                ("ref=src/wide.py kind=file title=src/wide.py lines=1 ", "swarm-hover-code-wide.png", None)]
+        for n, (b, (line, name, colour)) in enumerate(zip(bands, want), 1):
             self.move(*self.last_light(im, b))
             wait_for(lambda: f"[chat] hover kind=code {line}" in self.wlog(), 5, f"code hover {line}")
+            self.assertEqual(self.wlog().count("[chat] cursor kind=code value=hand2"), n, "hand over each ref")
             time.sleep(0.3)
-            self.shot(str(Path(SHOT).with_name(name)))
+            shot = self.shot(str(Path(SHOT).with_name(name)))
+            box = [l for l in self.wlog().splitlines() if f"hover kind=code {line}" in l][-1].split(" box=")[1]
+            size, x, y = box.split("+")
+            w, h = map(int, size.split("x"))
+            self.assertTrue(0 <= int(x) and int(x) + w <= 1024 and 0 <= int(y) and int(y) + h <= 768, f"on screen {box}")
+            self.assertLess(w, 1024, f"fits by its own width, not cut by the screen {box}")
+            if colour:
+                hits = sum(shot.load()[xx, yy] == rgb(colour) for xx in range(int(x), int(x) + w)
+                           for yy in range(int(y), int(y) + h))
+                self.assertGreater(hits, 5, f"{colour} drawn in {name}")
             self.away(n)
         self.move(*self.last_light(im, bands[0]))
         wait_for(lambda: self.wlog().count("hover kind=code ref=src/lex.py:20") == 2, 5, "hover again")
@@ -1909,12 +1994,52 @@ class TestWindow(unittest.TestCase):
         self.assertLess(sum(px[x, y] == code_bg for x in range(700) for y in range(bands[2][0], bands[2][1])), 50,
                         "no code style")
         pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
-        for xy in (self.last_light(im, bands[1]), self.last_light(im, bands[2]), pink[len(pink) // 2]):
+        gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
+        for xy in (gold[len(gold) // 2], self.last_light(im, bands[2]), pink[len(pink) // 2]):
             self.move(*xy)
             time.sleep(0.8)
         self.assertNotIn("[chat] hover kind", self.wlog())
         self.assertNotIn("[chat] lookup", self.wlog())
         self.assertNotIn("Traceback", self.wlog())
+
+    def test_each_hover_setting_turns_off_only_its_hover(self):
+        import chat
+        from PIL import Image
+        big = Path(self.root, "big.png")
+        Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
+        repo = Path(self.root, "repo")
+        repo.mkdir()
+        code_repo(repo)
+        code_bg = tuple(int(chat.CODE_BG[i:i + 2], 16) for i in (1, 3, 5))
+        kinds = {"mention_hover": "mention", "code_hover": "code", "image_hover": "image"}
+        for key in [None, *kinds]:
+            Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({key: False} if key else {}))
+            start = len(self.wlog()) if Path(self.root, "g", "window.log").exists() else 0
+            self.start(cwd=repo)
+            if not start:
+                self.post("boss", "ship it")
+                self.post("ada", "on it @THE_BOSS")
+                self.post("bix", "look at `src/lex.py:20`")
+                swarmlib.post("g", "pixel", "", image=str(big))
+            wait_for(lambda: "[chat] image shown path=" in self.wlog()[start:], 10, "thumbnail")
+            wait_for(lambda: key == "code_hover" or "[chat] lookup ref=src/lex.py:20" in self.wlog()[start:], 10, "lookup")
+            time.sleep(0.5)
+            im = self.shot(f"{self.root}/off.png")
+            px, bands = im.load(), self.bands(im)
+            centre = lambda pts: (sum(p[0] for p in pts) // len(pts), sum(p[1] for p in pts) // len(pts))
+            gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
+            chip = [(x, y) for x in range(150, 700) for y in range(*bands[2][:2]) if px[x, y] == code_bg]
+            pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
+            for n, pts in enumerate((gold, chip, pink), 1):
+                self.move(*centre(pts))
+                time.sleep(0.8)
+                self.move(1000, 760)
+                time.sleep(0.2)
+            shown = {k for k in kinds.values() if f"[chat] hover kind={k} " in self.wlog()[start:]}
+            self.assertEqual(shown, set(kinds.values()) - {kinds.get(key)}, f"{key} false hides only its own hover")
+            self.assertNotIn("Traceback", self.wlog())
+            run("stop", "--room", "g", env=self.env)
+            wait_for(lambda: not pgid_alive(self.pgid), 10, "window exit")
 
     def titles(self):
         out = []

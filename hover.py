@@ -13,6 +13,14 @@ BARE = re.compile(rf"(?<![\w/.:-])(?:({FILE}){LINES}|({HASH}))(?![\w/-])")
 PATH = re.compile(rf"({FILE}|(?:[\w.-]+/)+[\w.-]+){LINES}")
 IDENT = re.compile(r"(?:\w+\.)*([A-Za-z_]\w*)(?:\(\))?")
 ROWS, WIDE, STAT = 12, 120, 16
+KEYWORDS = ("and as assert async await break case catch class const continue def del elif else enum except export "
+            "extends false False finally fn for from func function if impl import in is lambda let match mut None "
+            "nonlocal not null or pass pub raise return self static struct switch this throw true True try type use "
+            "var while with yield").split()
+SYNTAX = re.compile(r"(?P<com>#.*|//.*)|(?P<str>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')"
+                    r"|(?:" + "|".join(rf"(?<=\b{w} )" for w in ("def", "class", "func", "fn", "struct")) +
+                    r")(?P<name>[A-Za-z_]\w*)"
+                    r"|(?P<num>\b\d+(?:\.\d+)?\b)|(?P<kw>\b(?:" + "|".join(KEYWORDS) + r")\b)")
 
 
 def file_ref(m):
@@ -55,9 +63,67 @@ def replied(history, i, name):
 
 
 def place(x, y, w, h, sw, sh, off=16):
+    # by the cursor, flipped left or up when it would overflow, never larger than the screen
+    w, h = min(w, sw), min(h, sh)
     px = x + off if x + off + w <= sw else x - off - w
     py = y + off if y + off + h <= sh else y - off - h
-    return max(0, min(px, sw - w)), max(0, min(py, sh - h))
+    return max(0, min(px, sw - w)), max(0, min(py, sh - h)), w, h
+
+
+def clip(line, n):
+    line = line.expandtabs(4)
+    return line if len(line) <= n else line[:n - 1] + "\u2026"
+
+
+def syntax(line):
+    out, last = [], 0
+    for m in SYNTAX.finditer(line):
+        if m.start() > last:
+            out.append((line[last:m.start()], None))
+        out.append((m[0], m.lastgroup))
+        last = m.end()
+    if last < len(line):
+        out.append((line[last:], None))
+    return out
+
+
+def stat(line):
+    # diffstat bars like git colours them, plus green and minus red
+    m = re.fullmatch(r"(.* \| +\d+ )(\+*)(-*)", line)
+    if not m:
+        return [(line, None)]
+    return [(m[1], None)] + [(part, kind) for part, kind in ((m[2], "add"), (m[3], "del")) if part]
+
+
+def wrap(segments, measure, width):
+    # word wraps (piece, tag) segments to width, a piece that is not text counts as one word
+    lines, line, used = [], [], 0
+
+    def add(piece, tag):
+        if line and line[-1][1] == tag and isinstance(piece, str) and isinstance(line[-1][0], str):
+            line[-1] = (line[-1][0] + piece, tag)
+        else:
+            line.append((piece, tag))
+
+    for piece, tag in segments:
+        for word in re.findall(r"\S+\s*|\s+", piece) if isinstance(piece, str) else [piece]:
+            text = isinstance(word, str)
+            while word is not None:
+                size = measure(word.rstrip() if text else word, tag)
+                if used and used + size > width:
+                    lines.append(line)
+                    line, used = [], 0
+                    continue
+                cut = len(word) if text else 1
+                while text and cut > 1 and measure(word[:cut].rstrip(), tag) > width:
+                    cut -= 1
+                add(word[:cut] if text else word, tag)
+                used += measure(word[:cut], tag) if text else size
+                word = word[cut:] or None if text else None
+                if word is not None:
+                    lines.append(line)
+                    line, used = [], 0
+    return lines + [line] if line else lines
 
 
 def toplevel(cwd):
@@ -95,8 +161,6 @@ def find(project, path):
     p = (root / path).resolve()
     if p.is_relative_to(root) and p.is_file():
         return p.relative_to(root).as_posix()
-    if ".." in Path(path).parts:
-        return None
     hits = (git(project, "ls-files", "-z", "--", f":(glob)**/{path}") or "").split("\0")
     hits = sorted((h for h in hits if h), key=lambda h: (len(h), h))
     return hits[0] if hits else None
@@ -105,7 +169,7 @@ def find(project, path):
 def view(project, rel, a, b):
     lines = (project / rel).read_text(errors="replace").splitlines()
     start, end = span(len(lines), a, b)
-    rows = [(str(n), lines[n - 1].expandtabs(4)[:WIDE], a <= n <= b) for n in range(start, end + 1)]
+    rows = [(str(n), clip(lines[n - 1], WIDE), a <= n <= b) for n in range(start, end + 1)]
     return f"{rel}:{a}" if a else rel, rows
 
 
@@ -120,7 +184,7 @@ def lookup(project, refs):
             if git(project, "cat-file", "-e", f"{ref[1]}^{{commit}}") is None:
                 continue
             out = git(project, "show", "--stat", "--date=short", "--format=%h %an %ad%n%s", ref[1]) or ""
-            lines = [line[:WIDE] for line in out.splitlines() if line.strip()][:STAT]
+            lines = [clip(line, WIDE) for line in out.splitlines() if line.strip()][:STAT]
             return "commit", lines[0], [("", line, i == 0) for i, line in enumerate(lines[1:])]
         else:
             out = git(project, "grep", "-n", "-I", "-w", "-E", f"(def|class) {ref[1]}")

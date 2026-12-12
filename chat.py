@@ -34,6 +34,9 @@ FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Liberation Sans", 11
 MONO = "Consolas" if lib.WINDOWS else "Liberation Mono"
 CODE_BG, CODE_FG, LINK, HOT = "#303030", "#e6e6e6", "#7f8ca3", "#2c3442"
 HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
+# muted code colours for the dark theme, diffstat bars like git
+SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26a", "name": "#7fb4e0",
+             "add": "#3fb950", "del": "#f85149"}
 SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})")
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
@@ -276,6 +279,9 @@ class Hover:
                             takefocus=0)
         self.text.tag_configure("dim", foreground=DIM)
         self.text.tag_configure("hot", background=HOT)
+        for kind, colour in SYNTAX_FG.items():
+            self.text.tag_configure("s:" + kind, foreground=colour)
+        top.bind("<Map>", lambda e: e.widget is top and log(f"hover mapped at={top.winfo_rootx()},{top.winfo_rooty()}"))
 
     def over(self, key, x, y):
         self.at = x, y
@@ -304,37 +310,35 @@ class Hover:
             self.pic.pack()
         else:
             self.fill(*what)
-        # mapped off screen first so wrapped lines can be counted before it is placed
-        self.top.geometry("+-10000+-10000")
+        # sized and placed while withdrawn, then mapped once on screen: a map off screen blanks wayfire
+        box = self.move()
         self.top.deiconify()
-        self.top.update_idletasks()
-        if kind == "mention":
-            self.text.configure(height=self.text.count("1.0", "end", "update", "displaylines"))
         self.top.lift()
-        self.move()
         self.shown = True
-        log(f"hover kind={kind} {info}")
+        log(f"hover kind={kind} {info} box={box}")
 
-    def fill(self, rows, font, wrap):
+    def fill(self, rows, font, width, height):
         t = self.text
-        t.configure(state="normal", font=font, wrap="word" if wrap == MENTION_WRAP else "none")
+        t.configure(state="normal", font=font, wrap="none")
         t.delete("1.0", "end")
         for row in rows:
-            for piece, tag in row:
-                t.insert("end", piece, tag)
+            for piece, tags in row:
+                if isinstance(piece, str):
+                    t.insert("end", piece, tags)
+                else:
+                    t.image_create("end", image=piece, align=INLINE)
             t.insert("end", "\n")
         t.delete("end-2c")
-        widest = max(sum(len(p) for p, _ in row) for row in rows)
-        t.configure(width=min(widest, wrap), height=len(rows), state="disabled")
+        t.configure(width=width, height=height, state="disabled")
         t.pack()
 
     def move(self):
         self.top.update_idletasks()
         w, h = self.top.winfo_reqwidth(), self.top.winfo_reqheight()
-        x, y = hover.place(*self.at, w, h, self.top.winfo_screenwidth(), self.top.winfo_screenheight())
-        self.top.geometry(f"+{x}+{y}")
-        # without this the move waits behind the off screen map and the frame stays out of sight
+        x, y, w, h = hover.place(*self.at, w, h, self.top.winfo_screenwidth(), self.top.winfo_screenheight())
+        self.top.geometry(f"{w}x{h}+{x}+{y}")
         self.top.update_idletasks()
+        return f"{w}x{h}+{x}+{y}"
 
     def hide(self, why):
         if self.job:
@@ -453,6 +457,7 @@ class Chat:
         self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")
         self.small = tkfont.Font(family=FAMILY, size=9)
         self.mono = tkfont.Font(family=MONO, size=self.size)
+        self.small_mono = tkfont.Font(family=MONO, size=self.size - 2)
         self.build_input(root)
         scroll = self.scrollbar(root)
         scroll.pack(side="right", fill="y")
@@ -474,7 +479,7 @@ class Chat:
         self.text.tag_configure("code", background=CODE_BG, foreground=CODE_FG, font=self.mono)
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
-        self.text.bind("<Leave>", lambda _e: self.hover.hide("leave"))
+        self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
         for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
             self.text.bind(seq, lambda _e: self.hover.hide("scroll"), add="+")
         root.bind("<FocusOut>", lambda _e: self.tk.after_idle(self.unfocused))
@@ -688,6 +693,7 @@ class Chat:
         self.font.configure(size=self.size)
         self.bold.configure(size=self.size)
         self.mono.configure(size=self.size)
+        self.small_mono.configure(size=self.size - 2)
         pad, gap = round(8 * z), round(4 * z)
         for i, (bg, mention, own) in enumerate(zip((ROW, ALT), MENTION, OWN)):
             for name, colour in ((f"row{i}", bg), (f"mention{i}", mention), (f"own{i}", own)):
@@ -768,21 +774,20 @@ class Chat:
         self.text.tag_configure("n:" + name, foreground=colour, font=self.bold)
         return colour
 
-    def say(self, text, tags):
+    def say(self, text):
         # @names take the sender's colour once that name is known, like chatterino mentions
-        refs, last = self.lookups and self.cfg["code_hover"], 0
+        refs, last, out = self.lookups and self.cfg["code_hover"], 0, []
         for m in SPLIT.finditer(text):
             if m[1]:
-                extra = ("at", "n:" + lib.ident(m[1][1:]))
+                tags = ("at", "n:" + lib.ident(m[1][1:]))
             elif refs:
                 token = m[2]
-                extra = ("ref",) + (("linked",) if self.lookups.request(token, [hover.bare_refs(token)[0][2]]) else ())
+                tags = ("ref",) + (("linked",) if self.lookups.request(token, [hover.bare_refs(token)[0][2]]) else ())
             else:
                 continue
-            self.text.insert("end", text[last:m.start()], tags)
-            self.text.insert("end", m[0], tags + extra)
+            out += [(text[last:m.start()], ()), (m[0], tags)]
             last = m.end()
-        self.text.insert("end", text[last:], tags)
+        return out + [(text[last:], ())]
 
     def show(self, m):
         who, to = m["from"], m.get("to")
@@ -805,7 +810,7 @@ class Chat:
             self.badges(who, row)
             t.insert("end", f"{lib.label(who)}:", ("n:" + who,) + row)
             t.insert("end", " ", row)
-            self.body(text, row)
+            self.emit(self.pieces(text), row)
             if m.get("type") == "image":
                 self.picture(m, row)
             log(f"shown {lib.label(who)}: {text}")
@@ -845,8 +850,6 @@ class Chat:
         self.text.tag_add(row[0], "end-2c")
         self.text.tag_add(tag, "end-2c")
         self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
-        self.text.tag_bind(tag, "<Enter>", lambda _e: self.text.configure(cursor="hand2"))
-        self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor="xterm"))
 
     def open(self, path):
         opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "xdg-open")
@@ -856,19 +859,27 @@ class Chat:
             lib.spawn([opener, path], 600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         log(f"open path={path} with={opener}")
 
-    def body(self, text, row):
+    def pieces(self, text):
+        # a message body as (text or image, tags), shared by chat rows and the mention hover
         parts = re.split(r"`([^`\n]+)`", text) if self.cfg["code_style"] else [text]
+        out = []
         for i, part in enumerate(parts):
-            if i % 2:
-                self.code(part, row)
-            else:
-                self.plain(part, row)
+            out += self.code(part) if i % 2 else self.plain(part)
+        return [p for p in out if p[0] != ""]
 
-    def code(self, part, row):
+    def emit(self, pieces, row):
+        for piece, tags in pieces:
+            if isinstance(piece, str):
+                self.text.insert("end", piece, row + tags)
+            else:
+                self.text.image_create("end", image=piece, align=INLINE)
+                self.text.tag_add(row[0], "end-2c")
+
+    def code(self, part):
         refs = hover.candidates(part) if self.lookups and self.cfg["code_hover"] else []
         if refs:
             self.lookups.request(part, refs)
-        self.text.insert("end", part, row + ("code",) + (("ref",) if refs else ()))
+        return [(part, ("code",) + (("ref",) if refs else ()))]
 
     def linked(self, token):
         ranges = self.text.tag_ranges("ref")
@@ -894,6 +905,19 @@ class Chat:
             self.hover.over(key, e.x_root, e.y_root)
         else:
             self.hover.hide("off")
+        self.point("image" if pic else key[0] if key and self.target(key) else "none")
+
+    def target(self, key):
+        # hand only over what shows something, an unknown ref or a mention with nothing earlier stays text
+        if key[0] == "mention":
+            return hover.replied(self.history, key[1], key[2]) is not None
+        return key[0] == "image" or bool(self.lookups.found.get(key[1]))
+
+    def point(self, kind):
+        value = "xterm" if kind == "none" else "hand2"
+        if self.text.cget("cursor") != value:
+            self.text.configure(cursor=value)
+            log(f"cursor kind={kind} value={value}")
 
     def content(self, key):
         # what the hover frame shows for key, None while it is loading or when there is nothing
@@ -908,33 +932,62 @@ class Chat:
             if not m:
                 return None
             who, text = lib.label(m["from"]), lib.addressed(m)
-            self.hover.text.tag_configure("n:" + m["from"], foreground=self.colour(m["from"]), font=self.bold)
-            row = [(clock(m["ts"]), "dim"), (f"{who}:", "n:" + m["from"]), (" " + text, ())]
-            return "mention", ([row], self.font, MENTION_WRAP), f"name={key[2]} reply={who}: {text}"
+            self.colour(m["from"])
+            row = [(clock(m["ts"]), ("dim",)), (f"{who}:", ("n:" + m["from"],)), (" ", ())] + self.pieces(text)
+            self.dress(row)
+            zero, tall = self.font.measure("0"), self.font.metrics("linespace")
+            lines = hover.wrap(row, self.measure, MENTION_WRAP * zero)
+            cols = -(-max(sum(self.measure(p, tags) for p, tags in line) for line in lines) // zero)
+            # a line an emote makes taller counts as more text lines
+            rows = sum(-(-max([tall] + [p.height() for p, _ in ln if not isinstance(p, str)]) // tall) for ln in lines)
+            return "mention", (lines, self.font, cols, rows), f"name={key[2]} reply={who}: {text}"
         got = self.lookups.found.get(key[1])
         if not got:
             return None
         kind, title, rows = got
-        width = max(len(g) for g, _, _ in rows) if rows else 0
-        lines = [[(title, "dim")]] + [[(g.rjust(width) + "  " if width else "", "dim"), (line, "hot" if hot else ())]
-                                      for g, line, hot in rows]
-        return "code", (lines, self.mono, CODE_WRAP), f"ref={key[1]} kind={kind} title={title} lines={len(rows)}"
+        gutter = max(len(g) for g, _, _ in rows) if rows else 0
+        # never wider than the screen, the frame and its padding included
+        room = (self.tk.winfo_screenwidth() - 2 * 16 - 20) // self.small_mono.measure("0")
+        cols = min(CODE_WRAP, room, max([len(title)] + [gutter + 2 * bool(gutter) + len(line) for _, line, _ in rows]))
+        lines = [[(hover.clip(title, cols), ("dim",))]]
+        for g, line, hot in rows:
+            text = hover.clip(line, cols - gutter - 2 * bool(gutter))
+            colours = hover.stat(text) if kind == "commit" else hover.syntax(text)
+            lines.append([(g.rjust(gutter) + "  " if gutter else "", ("dim",))] +
+                         [(piece, ("hot",) * hot + (("s:" + c,) if c else ())) for piece, c in colours])
+        info = f"ref={key[1]} kind={kind} title={title} lines={len(rows)} font={self.small_mono.cget('size')}"
+        return "code", (lines, self.small_mono, cols, len(lines)), info
+
+    def measure(self, piece, tags):
+        if not isinstance(piece, str):
+            return piece.width()
+        font = self.mono if "code" in tags else self.bold if any(t.startswith("n:") for t in tags) else self.font
+        return font.measure(piece)
+
+    def dress(self, row):
+        # the hover text gets the chat's tags for code chips and names
+        t = self.hover.text
+        t.tag_configure("code", background=CODE_BG, foreground=CODE_FG, font=self.mono)
+        for _, tags in row:
+            for name in (n[2:] for n in tags if n.startswith("n:")):
+                if name in self.colours:
+                    t.tag_configure("n:" + name, foreground=self.colours[name], font=self.bold)
 
     def unfocused(self):
         if self.tk.focus_get() is None:
             self.hover.hide("focus")
 
-    def plain(self, text, row):
-        em = self.emotes
+    def plain(self, text):
+        em, out = self.emotes, []
         for piece, key in emotes.group(text, em.codes):
             if key is None:
-                self.say(piece, row)
+                out += self.say(piece)
             elif key in em.photos:
-                self.text.image_create("end", image=em.photos[key], align=INLINE)
-                self.text.tag_add(row[0], "end-2c")
+                out.append((em.photos[key], ()))
                 em.use(key)
             else:
-                self.text.insert("end", piece, row + (em.tag(key),))
+                out.append((piece, (em.tag(key),)))
+        return out
 
     def swap_in(self, tag, photo):
         t = self.text
