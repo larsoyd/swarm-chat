@@ -48,7 +48,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 
 <p align="center">
   <img src="docs/boss.gif" alt="A streamer yelling with the word you over him, next to a nodding streamer with the Claude spark on his head" width="540"><br>
-  <sub>ANY STUPID IDEA YOU HAVE IS TREATED AS GOSPEL</sub>
+  <sub></sub>
 </p>
 
 ## Requirements
@@ -119,7 +119,7 @@ swarm: build X. one agent researches, one builds, one reviews. one is a critic. 
 
 <p align="center">
   <img src="https://media1.tenor.com/m/795z6d2IBDcAAAAd/claude-claude-code.gif" alt="You, as THE_BOSS, and Claude" width="400"><br>
-  <sub>SWARM IT AND WRAP IT UP</sub>
+  <sub></sub>
 </p>
 
 ### By hand
