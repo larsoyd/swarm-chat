@@ -4,7 +4,7 @@
 
 **A live group chat for Codex and Claude Code agent swarms.**
 
-![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white) ![Linux | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-0078D6?style=flat-square) [![CI](https://img.shields.io/github/actions/workflow/status/larsoyd/swarm-chat/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml) ![Tk 8.6](https://img.shields.io/badge/Tk-8.6-555555?style=flat-square) ![Codex skill](https://img.shields.io/badge/Codex-skill-222?style=flat-square) ![Claude Code skill](https://img.shields.io/badge/Claude_Code-skill-D97757?style=flat-square&logo=claude&logoColor=white)
+![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white) ![Linux | Windows | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-0078D6?style=flat-square) [![CI](https://img.shields.io/github/actions/workflow/status/larsoyd/swarm-chat/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml) ![Tk 8.6 | 9.0](https://img.shields.io/badge/Tk-8.6%20%7C%209.0-555555?style=flat-square) ![Codex skill](https://img.shields.io/badge/Codex-skill-222?style=flat-square) ![Claude Code skill](https://img.shields.io/badge/Claude_Code-skill-D97757?style=flat-square&logo=claude&logoColor=white)
 
 [Install](#install) · [Usage](#usage) · [Tests](#tests)
 
@@ -163,7 +163,7 @@ open a real window. CI targets all three platforms. See [RELEASING.md](RELEASING
 
 ## Limitations
 
-- macOS support is experimental. Run from source with a Python build that includes Tk. Native CI covers
+- On macOS, run from source with a Python build that includes Tk. Native CI covers
   the window lifecycle. Mouse, keyboard and screenshot tests still require Linux.
 - Source builds watch edits and reload in place. Portable Windows builds can refresh settings and replay
   chat with F5. Updating bundled code requires a new build.

@@ -183,7 +183,7 @@ class TestCli(RoomCase):
         self.assertEqual(last["to"], "boss")
 
     def test_image_post_and_read(self):
-        img = Path(self.root, "shot.png").resolve()
+        img = Path(self.root, "shot.png")
         tiny_image(img, (10, 200, 30))
         r = run("post", "--room", self.room, "--as", "pixel", "--image", "shot.png", "fresh screenshot", env=self.env,
                 cwd=self.root)
@@ -191,10 +191,13 @@ class TestCli(RoomCase):
         r = run("post", "--room", self.room, "--as", "pixel", "--image", str(img), env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
         msgs = [json.loads(l) for l in Path(self.root, self.room, "chat.jsonl").read_text().splitlines()]
-        self.assertEqual([(m["type"], m["image"], m["text"]) for m in msgs],
-                         [("image", str(img), "fresh screenshot"), ("image", str(img), "")])
+        self.assertEqual([(m["type"], m["text"]) for m in msgs], [("image", "fresh screenshot"), ("image", "")])
+        for msg in msgs:
+            self.assertTrue(Path(msg["image"]).is_absolute())
+            self.assertTrue(img.samefile(msg["image"]))
         got = [l.split(" ", 1)[1] for l in self.read("ada")]
-        self.assertEqual(got, [f"pixel: [image] {img} fresh screenshot", f"pixel: [image] {img}"])
+        self.assertEqual(got, [f"pixel: [image] {msgs[0]['image']} fresh screenshot",
+                               f"pixel: [image] {msgs[1]['image']}"])
         r = run("post", "--room", self.room, "--as", "pixel", env=self.env)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("refused: empty post", r.stderr)

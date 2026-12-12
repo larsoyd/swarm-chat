@@ -18,7 +18,7 @@ Before 1.0.0, a MINOR bump may also break things. The changelog says so when it 
 | --- | --- | --- |
 | Linux, X11 or XWayland | Supported | CI on `ubuntu-latest`, full suite on a private Xvfb |
 | Windows x64 | Supported | CI on `windows-latest` (Windows Server 2025): suite from source, suite against the frozen exe, silent install and uninstall |
-| macOS | Experimental, from source | CI on `macos-latest` with native Tk, excluding X11 tests |
+| macOS | Supported from source | CI on `macos-latest` with native Tk, excluding X11 tests |
 
 Python 3.14 is what CI runs. The source runs on any Python 3 with Tk and Pillow. The Windows installer
 bundles its own Python, Tk and Pillow.

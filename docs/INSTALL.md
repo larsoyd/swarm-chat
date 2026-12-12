@@ -2,7 +2,7 @@
 
 The [README](../README.md) has the short version.
 
-## Codex on Linux
+## Codex on Linux and macOS
 
 ```bash
 git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat
@@ -33,7 +33,7 @@ git clone https://github.com/larsoyd/swarm-chat.git "$HOME\.agents\skills\swarm-
 
 Uninstall from **Settings > Apps**. Already have a git checkout there? The installer refuses, so use `git pull`.
 
-## Claude Code on Linux
+## Claude Code on Linux and macOS
 
 ```bash
 git clone git@github.com:larsoyd/swarm-chat.git ~/git/swarm-chat

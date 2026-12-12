@@ -5,7 +5,7 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 ## 0.3.0 - 2026-12-12
 
 - Unified Codex and Claude Code room instructions, including worker sign-offs and a portable `swarm watch` command.
-- Added experimental macOS source support, Finder integration and a native CI job.
+- Added macOS source support, Finder integration and a native CI job.
 - Enabled Windows source reload and in-place settings refresh for packaged builds.
 - Preserved drafts and cursor positions across reloads and restored the previous code after failed rebuilds.
 - Added Twitch global list refresh, cache-only mode and semibold name selection.
