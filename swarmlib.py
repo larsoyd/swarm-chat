@@ -31,10 +31,10 @@ def ident(name):
 
 
 def command(path, frozen, windows=WINDOWS):
-    # the swarm command as a shell line, quoted like the codex table in the skill
-    if not windows:
-        return shlex.quote(path)
-    return f'& "{path}"' if frozen else f'python "{path}"'
+    # git bash sets MSYSTEM, powershell needs the call operator
+    if windows and "MSYSTEM" not in os.environ:
+        return f'& "{path}"' if frozen else f'python "{path}"'
+    return shlex.quote(path) if frozen or not windows else f"python {shlex.quote(path)}"
 
 
 def root():

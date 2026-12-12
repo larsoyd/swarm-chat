@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -304,14 +305,41 @@ class TestCli(RoomCase):
 
 
 class TestCommand(unittest.TestCase):
-    def test_posix_path_with_space_round_trips(self):
-        for frozen in (False, True):
-            cmd = swarmlib.command("/opt/swarm chat/it's/swarm", frozen, windows=False)
-            self.assertEqual(shlex.split(cmd), ["/opt/swarm chat/it's/swarm"])
+    def shell(self, msystem):
+        patch = unittest.mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("MSYSTEM", None)
+        if msystem:
+            os.environ["MSYSTEM"] = msystem
 
-    def test_windows_forms_match_the_codex_table(self):
+    def test_posix_path_with_space_round_trips(self):
+        for msystem in ("", "MINGW64"):
+            self.shell(msystem)
+            for frozen in (False, True):
+                cmd = swarmlib.command("/opt/swarm chat/it's/swarm", frozen, windows=False)
+                self.assertEqual(shlex.split(cmd), ["/opt/swarm chat/it's/swarm"])
+                # single quotes so the shell leaves $b alone
+                self.assertEqual(swarmlib.command("/opt/a $b/swarm", frozen, windows=False), "'/opt/a $b/swarm'")
+
+    def test_powershell_exe_uses_the_call_operator(self):
+        self.shell("")
         self.assertEqual(swarmlib.command("C:/path to/swarm.exe", True, windows=True), '& "C:/path to/swarm.exe"')
+
+    def test_powershell_source_runs_through_python(self):
+        self.shell("")
         self.assertEqual(swarmlib.command("C:/path to/swarm", False, windows=True), 'python "C:/path to/swarm"')
+
+    def test_git_bash_exe_is_a_bash_quoted_path(self):
+        self.shell("MINGW64")
+        cmd = swarmlib.command("C:/path to/it's/swarm.exe", True, windows=True)
+        self.assertEqual(shlex.split(cmd), ["C:/path to/it's/swarm.exe"])
+        self.assertEqual(swarmlib.command("C:/path to/$b/swarm.exe", True, windows=True), "'C:/path to/$b/swarm.exe'")
+
+    def test_git_bash_source_runs_through_python(self):
+        self.shell("MINGW64")
+        # bash would expand $b inside double quotes
+        self.assertEqual(swarmlib.command("C:/path to/$b/swarm", False, windows=True), "python 'C:/path to/$b/swarm'")
 
     def test_start_and_protocol_print_a_spaced_install_quoted(self):
         root = tempfile.mkdtemp(prefix="swarm-test-")
