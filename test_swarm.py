@@ -476,7 +476,7 @@ class TestProtocol(RoomCase):
         self.assertIn("post --room t --as otter", r.stdout)
         self.assertIn("about one message in 3 carries an emote", r.stdout)
         self.assertIn("personality temperature is 0.5", r.stdout)
-        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop", "heads-down",
+        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop",
                      "setsid timeout", '-- "brief"', "--resume UUID", "codex exec resume", "report file",
                      "otter-cut", "`swarm read --wait 30`", "one read per tool call", "before anything else",
                      "put @manager on anything it must act on"):
@@ -498,6 +498,14 @@ class TestProtocol(RoomCase):
         self.assertIn("one message in 4 is banter", r.stdout)
         self.assertIn("at most 2 at a time", r.stdout)
         self.assertIn("personality temperature is 0.9", r.stdout)
+
+    def test_all_hands_on_work_is_delegated(self):
+        out = self.protocol().stdout
+        for want in ("You only read, post, brief, review and merge", "even a one-line diff",
+                     "Can't launch? Tell @manager and wait for its decision"):
+            self.assertIn(want, out)
+        self.assertNotIn("heads-down", out)
+        self.assertNotIn("First choice", self.protocol(nested_subagents=False).stdout)
 
     def test_toggled_sections_drop_out(self):
         on = self.protocol().stdout

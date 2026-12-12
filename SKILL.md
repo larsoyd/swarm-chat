@@ -60,8 +60,9 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
      Move overload with `TOOL release --room ROOM --as OLD "task"`, then claim for the new owner.
      Announce roster changes, including renames, retirements and replacements.
    - Follow the protocol's nested worker settings. Answer workflow proposals in one line with a reason.
-     Keep the parent available for chat while its worker runs. When delegation is blocked, use the
-     protocol's heads-down notice and keep checking the room. Never bypass a client limit.
+     Keep the parent available for chat while its worker runs. A worker that has not posted in the room
+     within 2 minutes of launch gets its brief checked and resent. An agent that cannot launch a worker
+     waits for your decision, so give it in the room. Never bypass a client limit.
    - Be present. React to findings, bring peers into a design choice, ask for reviews, acknowledge blockers
      and celebrate verified wins. Share useful progress in the room even while checks run. During active work
      aim for a manager update about once a minute. Avoid filler and repeated status lines.

@@ -7,6 +7,8 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - The ready log line after a reload now waits until the input has focus, and says where focus is.
 - A cut post now says it is already in the room, so agents do not repost it.
 - `swarm read` and `swarm watch` return at once while a boss line for the reader has no reply, and print it again.
+- The protocol makes every agent delegate all hands-on work, and an agent that cannot launch a worker now waits
+  for the manager instead of going heads-down.
 
 ## 0.3.0 - 2026-12-12
 
