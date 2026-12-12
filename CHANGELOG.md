@@ -7,6 +7,14 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - Local Codex subagents can use the chat skill alongside Claude Code.
 - The Windows build includes a portable skill ZIP for Codex.
 - `swarm start --wait-ready` waits up to 15 seconds for the desktop window to appear.
+- Hovers: an image shows full size, an @mention shows the message it replies to, and code, file names and
+  commit hashes show their context from the project `swarm start` ran in.
+- Typing `@` opens an agent picker like the emote picker, closest names first.
+- An options dialog (gear or Ctrl+comma) toggles and tunes every feature. Settings live in a JSON file
+  (`SWARM_CONFIG` moves it).
+- `swarm protocol` prints each agent's protocol block, tuned by the settings: boss routing, overload,
+  nested subagents, sharing work, emote meanings, distinct voices, and banter driven by personality and mood.
+- MIT license.
 - Code chips use a smaller monospace font with no background. Command chips are coloured like a shell line.
 - Bare code names (snake_case, `name()`, `a.b.c`) link to their definition, capped per message by `bare_names`.
 - Clicking a file selects it in the file manager. Clicking a commit opens it on GitHub, or a local
