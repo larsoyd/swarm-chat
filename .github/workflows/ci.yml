@@ -179,7 +179,7 @@ jobs:
         timeout-minutes: 10
         env:
           SWARM_EXE: ${{ github.workspace }}\dist\swarm\swarm.exe
-        run: python test_swarm.py -v TestCli TestWindowLife
+        run: python test_swarm.py -v TestCli TestWindowLife TestUpdate
       - name: Codex portable skill
         if: runner.os == 'Windows'
         timeout-minutes: 2
