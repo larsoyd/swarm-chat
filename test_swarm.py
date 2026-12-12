@@ -1903,6 +1903,19 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.wlog().count("shown ada: before the reload"), 2, "history replayed after reload")
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_reload_ready_without_keyboard_focus(self):
+        # f5 needs focus, so a source edit drives this reload
+        skill = Path(self.root, "skill")
+        shutil.copytree(HERE, skill, ignore=shutil.ignore_patterns("__pycache__", ".git", "build", "dist"))
+        subprocess.run([str(skill / "swarm"), "start", "--room", "g", "--wait-ready"],
+                       env=self.env, check=True, timeout=25, capture_output=True)
+        self.move(1000, 760)
+        source = skill / "emotes.py"
+        source.write_text(source.read_text() + "\n")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "ready after the reload")
+        self.assertIn("[chat] reloaded file=emotes.py", self.wlog())
+        self.assertEqual(self.ready_focus(), "none")
+
     def test_bundled_refresh_ignores_adjacent_source(self):
         skill = Path(self.root, "skill")
         shutil.copytree(HERE, skill, ignore=shutil.ignore_patterns("__pycache__", ".git", "build", "dist"))
