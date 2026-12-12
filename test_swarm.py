@@ -1538,6 +1538,23 @@ class TestWindow(unittest.TestCase):
         self.sent("@ax", 3)
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_at_popup_off_keeps_tab(self):
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"at_popup": False}))
+        self.start()
+        for who in ("ada", "bix", "bob"):
+            self.post(who, f"{who} checking in")
+        wait_for(lambda: "shown bob: bob checking in" in self.wlog(), 5, "senders shown")
+        self.focus()
+        self.type("@")
+        time.sleep(0.5)
+        self.type("b")
+        time.sleep(0.5)
+        self.assertNotIn("[chat] popup", self.wlog())
+        self.keys("Tab")
+        self.type("hi")
+        self.sent("@bix hi", 1)
+        self.assertNotIn("[chat] popup", self.wlog())
+
     def options_window(self):
         wait_for(lambda: window_ids(self.x.display, "swarm options"), 5, "options window")
         return window_ids(self.x.display, "swarm options")[0]
