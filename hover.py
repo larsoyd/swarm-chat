@@ -5,7 +5,8 @@ from pathlib import Path
 
 import swarmlib as lib
 
-FILE = r"(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7}"
+# a file name never holds .. so a range like abc1234..def5678 stays two hashes
+FILE = r"(?:[\w.-]+/)*(?![\w.-]*\.\.)[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7}"
 LINES = r"(?::(\d+)(?:-(\d+))?)?"
 # a bare hash needs a letter and a digit so plain numbers and words stay text
 HASH = r"(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}"
