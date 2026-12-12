@@ -6,6 +6,7 @@ import sys
 import time
 import urllib.request
 from collections import OrderedDict
+from itertools import islice
 from pathlib import Path
 
 # who wears which twitch badge, callsigns not listed get none
@@ -274,24 +275,28 @@ def fix_duration(ms):
     return 100 if not ms or ms <= 10 else int(ms)
 
 
-def frames(path, height=None, scale=None):
+def frames(path, height=None, scale=None, count=None):
     from PIL import Image, ImageSequence
     with Image.open(path) as im:
         height = height or max(1, round(im.height * scale))
         out = []
-        for f in ImageSequence.Iterator(im):
+        for f in islice(ImageSequence.Iterator(im), count):
             f = f.convert("RGBA")
             w = max(1, round(f.width * height / f.height))
             out.append((f.resize((w, height), Image.LANCZOS), fix_duration(f.info.get("duration"))))
         return out
 
 
-def fit(path, width, height):
+def fit_size(w, h, width, height):
+    scale = min(1, width / w, height / h)
+    return max(1, round(w * scale)), max(1, round(h * scale))
+
+
+def fit(path, width, height, count=None):
     # every frame, shrunk to fit the box, never enlarged
     from PIL import Image
     with Image.open(path) as im:
-        scale = min(1, width / im.width, height / im.height)
-    return frames(path, scale=scale)
+        return frames(path, fit_size(im.width, im.height, width, height)[1], count=count)
 
 
 def matches(word, codes, inner=False, cap=None):
