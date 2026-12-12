@@ -1314,11 +1314,15 @@ class Chat:
             self.tk.after(4000, self.tk.destroy)
             return
         self.stick()
-        # tests and tools sync on this, history is replayed and the window is on screen
-        if not self.ready and self.tk.winfo_viewable():
+        # tests and tools sync on this, after a reload tk parks focus on the bare window for a moment
+        if not self.ready and self.tk.winfo_viewable() and self.holder() != "window":
             self.ready = True
-            log(f"ready messages={len(self.history)}")
+            log(f"ready messages={len(self.history)} focus={self.holder()}")
         self.tk.after(self.poll, self.tick)
+
+    def holder(self):
+        w = self.tk.focus_get()
+        return "none" if w is None else "input" if w is self.entry else "window" if w is self.tk else "other"
 
     def arrive(self, m):
         # history replays at once, the boss and the room's own notices never wait

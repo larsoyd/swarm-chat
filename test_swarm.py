@@ -1883,6 +1883,9 @@ class TestWindow(unittest.TestCase):
         subprocess.run(["xdotool", "key", "--window", wid, "F5"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
         wait_for(lambda: self.wlog().count("[chat] ready") == n, 10, f"ready number {n} after F5")
 
+    def ready_focus(self):
+        return re.findall(r"\[chat\] ready .*focus=(\w+)", self.wlog())[-1]
+
     def test_reload_keeps_the_x_window(self):
         # a new x window would land on whichever monitor holds the mouse
         self.start()
@@ -1911,6 +1914,7 @@ class TestWindow(unittest.TestCase):
         self.focus()
         self.type("draft")
         self.reload_by_f5(2)
+        self.assertEqual(self.ready_focus(), "input", "keys typed after ready reach the input")
         self.sent("draft", 1)
         self.assertNotIn("adjacent source ran", self.wlog())
 
@@ -1929,9 +1933,11 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: "bad build" in self.wlog(), 10, "broken build detected")
         wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "previous build restored")
         self.assertEqual(window_ids(self.x.display, "swarm: g"), before)
+        self.assertEqual(self.ready_focus(), "input", "restored build takes keys")
         self.type("b")
         source.write_text(good)
         wait_for(lambda: self.wlog().count("[chat] ready") == 3, 10, "fixed build loaded")
+        self.assertEqual(self.ready_focus(), "input", "fixed build takes keys")
         self.sent("abc", 1)
         self.assertNotIn("Traceback", self.wlog())
 
