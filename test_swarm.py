@@ -743,6 +743,7 @@ class TestHover(unittest.TestCase):
         self.assertEqual(place(900, 100, 300, 200, 1024, 768), (584, 116, 300, 200), "flips left at the right edge")
         self.assertEqual(place(100, 700, 300, 200, 1024, 768), (116, 484, 300, 200), "flips up at the bottom")
         self.assertEqual(place(100, 300, 300, 760, 1024, 768), (116, 0, 300, 760), "too tall pins to the top")
+        self.assertEqual(place(100, 100, 908, 652, 1024, 768), (116, 116, 908, 652), "an exact fit stays put")
         self.assertEqual(place(400, 100, 900, 200, 1024, 768), (0, 116, 900, 200), "wide frame pinned left")
         self.assertEqual(place(400, 100, 1300, 900, 1024, 768), (0, 0, 1024, 768), "capped to the screen")
 
@@ -813,6 +814,17 @@ class TestHover(unittest.TestCase):
         self.assertEqual((kind, title), ("def", "src/lex.py:30"))
         self.assertEqual([r[1] for r in rows if r[2]], ["def tokenize(s):"])
         self.assertIsNone(self.h.lookup(d, self.h.candidates("nothing_here")))
+        (d / "src" / "fit.py").write_text("def fit_size(w):\n    pass\n\n\ndef fit(path):\n    pass\n")
+        subprocess.run(["git", "-C", str(d), "add", "."], check=True, timeout=10)
+        self.assertEqual(self.h.lookup(d, self.h.candidates("fit"))[1], "src/fit.py:5", "whole word only")
+
+    def test_lookup_prefers_the_shortest_path(self):
+        d, _ = self.repo()
+        (d / "src" / "deep" / "x").mkdir(parents=True)
+        (d / "src" / "deep" / "x" / "lex.py").write_text("deep = 1\n")
+        subprocess.run(["git", "-C", str(d), "add", "."], check=True, timeout=10)
+        self.assertEqual(self.h.lookup(d, self.h.candidates("lex.py"))[1], "src/lex.py")
+        self.assertEqual(self.h.lookup(d, self.h.candidates("x/lex.py"))[1], "src/deep/x/lex.py")
 
 
 class TestBadges(unittest.TestCase):
@@ -1934,6 +1946,7 @@ class TestWindow(unittest.TestCase):
             size, x, y = box.split("+")
             w, h = map(int, size.split("x"))
             self.assertTrue(0 <= int(x) and int(x) + w <= 1024 and 0 <= int(y) and int(y) + h <= 768, f"on screen {box}")
+            self.assertLess(w, 1024, f"fits by its own width, not cut by the screen {box}")
             if colour:
                 hits = sum(shot.load()[xx, yy] == rgb(colour) for xx in range(int(x), int(x) + w)
                            for yy in range(int(y), int(y) + h))

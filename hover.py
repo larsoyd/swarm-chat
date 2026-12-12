@@ -161,8 +161,6 @@ def find(project, path):
     p = (root / path).resolve()
     if p.is_relative_to(root) and p.is_file():
         return p.relative_to(root).as_posix()
-    if ".." in Path(path).parts:
-        return None
     hits = (git(project, "ls-files", "-z", "--", f":(glob)**/{path}") or "").split("\0")
     hits = sorted((h for h in hits if h), key=lambda h: (len(h), h))
     return hits[0] if hits else None
