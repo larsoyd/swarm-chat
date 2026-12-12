@@ -560,6 +560,7 @@ class Chat:
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
         self.text.tag_bind("ref", "<Button-1>", self.clicked)
+        self.text.bind("<Button-1>", self.named, add="+")
         self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
         for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
             self.text.bind(seq, lambda _e: self.hover.hide("scroll"), add="+")
@@ -1125,11 +1126,29 @@ class Chat:
             if self.text.get(a, b) == token and "code" not in self.text.tag_names(a):
                 self.text.tag_add("linked", a, b)
 
-    def hovered(self, e):
+    def under(self, e):
         t = self.text
         i = t.index(f"@{e.x},{e.y}")
         box = t.bbox(i)
-        tags = t.tag_names(i) if box and box[0] <= e.x < box[0] + box[2] and box[1] <= e.y < box[1] + box[3] else ()
+        return i, t.tag_names(i) if box and box[0] <= e.x < box[0] + box[2] and box[1] <= e.y < box[1] + box[3] else ()
+
+    def speaker(self, tags):
+        # the name a row starts with, a mention or your own line is not one
+        who = next((n[2:] for n in tags if n.startswith("n:")), None)
+        return None if "at" in tags or who == lib.BOSS else who
+
+    def named(self, e):
+        who = self.speaker(self.under(e)[1])
+        if not who:
+            return
+        before = self.entry.get("1.0", "insert")
+        self.entry.insert("insert", f"{' ' if before and not before[-1].isspace() else ''}@{lib.label(who)} ")
+        self.entry.focus_set()
+        log(f"click name={lib.label(who)}")
+
+    def hovered(self, e):
+        t = self.text
+        i, tags = self.under(e)
         pic = [n for n in tags if n.startswith("open")]
         key = None
         if pic and self.cfg["image_hover"]:
@@ -1143,7 +1162,7 @@ class Chat:
             self.hover.over(key, e.x_root, e.y_root)
         else:
             self.hover.hide("off")
-        self.point("image" if pic else key[0] if key and self.target(key) else "none")
+        self.point("image" if pic else key[0] if key and self.target(key) else "name" if self.speaker(tags) else "none")
 
     def target(self, key):
         # hand only over what shows something, an unknown ref or a mention with nothing earlier stays text

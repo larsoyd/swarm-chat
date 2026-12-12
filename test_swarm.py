@@ -2817,6 +2817,47 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.cursor(), "kind=none value=xterm", "no hand without a reply")
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_click_name_inserts_mention(self):
+        self.start()
+        self.post("ada", "hello")
+        self.post("boss", "keep going")
+        self.post("cog", "on it @ada")
+        wait_for(lambda: "shown cog: on it @ada" in self.wlog(), 5, "three rows")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/names.png")
+        line = [l for l in self.wlog().splitlines() if "colour name=ada" in l][0]
+        bands, px = self.bands(im), im.load()
+        spot = lambda band, colour: [(x, y) for x in range(700) for y in range(band[0], band[1] + 1) if px[x, y] == colour]
+        colour = tuple(int(line.split("colour=#")[1][i:i + 2], 16) for i in (0, 2, 4))
+        ada, mention = spot(bands[0], colour), spot(bands[2], colour)
+        boss = spot(bands[1], (0xff, 0xd7, 0x5f))
+        centre = lambda hits: (sum(h[0] for h in hits) // len(hits), sum(h[1] for h in hits) // len(hits))
+        click = lambda hits: subprocess.run(["xdotool", "mousemove", "--sync", *map(str, centre(hits)), "click", "1"],
+                                            env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        self.move(*centre(ada))
+        wait_for(lambda: self.cursor() == "kind=name value=hand2", 5, "hand over a name")
+        self.focus()
+        self.type("hey")
+        click(ada)
+        wait_for(lambda: "[chat] click name=ada" in self.wlog(), 5, "click log")
+        self.type("go")
+        self.sent("hey @ada go", 2)
+        self.type("x ")
+        click(ada)
+        self.type("y")
+        self.sent("x @ada y", 3)
+        self.type("go")
+        self.keys("Home")
+        click(ada)
+        self.sent("@ada go", 4)
+        self.type("z")
+        click(boss)
+        click(mention)
+        time.sleep(0.3)
+        self.sent("z", 5)
+        self.assertEqual(self.wlog().count("[chat] click name="), 3, "own boss line and mentions do nothing")
+        self.assertNotIn("Traceback", self.wlog())
+
     def test_code_style_and_hover(self):
         import chat
         repo = Path(self.root, "repo")

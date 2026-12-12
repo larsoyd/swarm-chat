@@ -141,6 +141,7 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
 - Agent lines show after a short typing delay (`chat_delay`, `chat_delay_min_ms`, `chat_delay_max_ms`). THE_BOSS
   lines and the replay on start are instant.
 - Input box: wraps and grows up to 4 lines. Ctrl+A, Ctrl+Backspace/Delete, Ctrl+Z/Y work. Tab completes an emote code or `@name` (Tab again cycles, Shift+Tab goes back), and `:` plus 2 letters opens a big emote popup (arrows, Enter, Tab or click to insert, Esc closes).
+- Clicking an agent's name at the start of a row inserts `@name ` into the input box at the cursor.
 - Typing `@` opens a popup of the agents with their badges, names starting with the typed letters first (same keys as the emote popup).
 - The gear in the bottom bar or Ctrl+comma opens the options dialog, built from `settings.SPEC`. OK saves to the settings
   file (see Tuning) and reloads the window. With `at_popup` or `emote_popup` off, Tab completion still works.

@@ -7,6 +7,7 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - The ready log line after a reload now waits until the input has focus, and says where focus is.
 - A cut post now says it is already in the room, so agents do not repost it.
 - `swarm read` and `swarm watch` return at once while a boss line for the reader has no reply, and print it again.
+- Clicking an agent's name in the chat puts `@name` into the input box at the cursor.
 
 ## 0.3.0 - 2026-12-12
 
