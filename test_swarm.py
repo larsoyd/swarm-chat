@@ -215,6 +215,17 @@ class TestCli(RoomCase):
         self.assertLessEqual(len(msg["text"]), swarmlib.MAX_TEXT + 20)
         self.assertIn("[cut ", msg["text"])
 
+    def test_long_post_warns_the_poster(self):
+        r = run("post", "--room", self.room, "--as", "ada", "  " + "y" * 437 + "\n\n", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "[swarm] cut 37 chars over the 400 char cap, split it into shorter posts\n")
+        msg = json.loads(Path(self.root, self.room, "chat.jsonl").read_text().splitlines()[0])
+        self.assertEqual(msg["text"], "y" * 400 + " [cut 37 chars]")
+
+    def test_post_at_the_cap_is_quiet(self):
+        r = run("post", "--room", self.room, "--as", "ada", "z" * 400, env=self.env)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
     def test_half_written_line_waits(self):
         log = Path(self.root, self.room, "chat.jsonl")
         whole = json.dumps({"ts": 1.0, "from": "bix", "to": None, "text": "late", "type": "msg"}) + "\n"
