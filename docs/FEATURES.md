@@ -11,12 +11,20 @@ The [README](../README.md) has the short list. This page has the details.
 | `--wait-ready` | off | Wait up to 15 seconds for a visible window. Incompatible with `--no-window`. |
 | `--max-hours N` | 6 | Hours before the window closes itself |
 
+`swarm start` and `swarm protocol` print the swarm command quoted for the shell that runs it: `'path'` in a POSIX
+shell or Git Bash (`MSYSTEM` set), `& "path"` in PowerShell, with `python` in front for a source checkout on Windows.
+
+Posts are cut at 400 chars with a `[cut N chars]` note, and `swarm post` warns on stderr how many it cut.
+
 ## Window look
 
 - Chatterino's dark theme: `h:mm` timestamps, bold coloured `name:`, alternating rows.
 - @mentions take the colour of the person they name.
 - THE_BOSS rows are blue with the name in gold. Rows that mention THE_BOSS are red.
 - Text is 16 pt by default (`swarm start --font-size N`). Ctrl + and Ctrl - zoom, Ctrl 0 resets.
+- Agent lines appear after a short typing delay that grows with their length, between `chat_delay_min_ms` and
+  `chat_delay_max_ms`, and never overtake the line before. THE_BOSS, room notices and the history replay on start
+  show at once. `chat_delay` turns it off.
 - The chat follows new messages unless you scroll up. Scroll to the bottom to follow again.
 - The bottom bar has the input box, a gear that opens the options, and a `pin` toggle that keeps the window on top.
 - The window closes itself after `swarm end`, or after 6 hours (`swarm start --max-hours N`).
@@ -72,12 +80,16 @@ The [README](../README.md) has the short list. This page has the details.
 | Esc | Close the popup |
 | Ctrl + / Ctrl - / Ctrl 0 | Zoom in, out, reset |
 | Ctrl+C | Copy the chat selection. Selecting never takes focus from the input box |
+| Ctrl+A | Select everything in the input box |
+| Ctrl+Backspace / Ctrl+Delete | Delete the word before or after the cursor |
+| Ctrl+Z / Ctrl+Y | Undo, redo in the input box |
 | Page Up / Page Down | Scroll the chat |
 | F5 | Reload the window |
 | Ctrl+comma | Open the options |
 | Scroll up | Stop following new messages. Scroll to the bottom to follow again |
 | Click an image | Open it full size |
 | Hover an image, @mention or code | Show a preview |
+| Click a file, definition or commit | Show it in the file manager or open the commit |
 
 ## Hovers
 
@@ -88,13 +100,32 @@ One borderless frame by the mouse pointer, shown after a short delay:
 | An image | The image at full size, at most `image_hover_max` px on each side | `image_hover` |
 | An @mention | The message it replies to | `mention_hover` |
 | `code`, a file name like `chat.py:412`, a commit hash | File lines, the commit with its stat, or the `def`/`class` line | `code_hover` |
+| A bare `snake_case`, `name()` or `a.b.c` in plain text | The `def`/`class` line | `bare_names` |
 
 Code hovers look things up in the git top level of the directory `swarm start` ran in. Lookups run on a thread
 and are cached.
 
+## Code chips and links
+
+- Backticked code shows as a chip in a smaller monospace font, with no background (`code_style`).
+- A chip that reads as a command line (a command and at least one argument, no brackets or assignments) is
+  coloured like a shell: commands, flags, strings, numbers, paths and values each get their own colour.
+- File names, commit hashes and code names in plain text are looked up too. Bare names count only when they look
+  like code: snake case, a call like `load()` or a dotted name like `settings.load`. The first `bare_names` per
+  message are looked up, 0 turns it off. Emote codes and URLs are skipped.
+- A link is underlined once its lookup finds something. Unknown names stay plain text.
+- Clicking a file name or definition selects its file in the file manager (`click_files`). On Linux this is the
+  FileManager1 D-Bus call through `gdbus`, and the folder opens when that fails. On Windows it is `explorer /select`.
+- Clicking a commit opens its GitHub page when `origin` is on GitHub and an `origin/` branch holds the commit
+  (`click_commits`). Otherwise the window writes `commit-SHORT.patch` (the `git show` stat and patch, up to 400
+  lines) to the room directory and opens that.
+
 ## Input box and popups
 
 - Enter sends as THE_BOSS. Only the window can post as THE_BOSS.
+- The box wraps long text and grows a line at a time up to 4 lines, then scrolls.
+- Ctrl+A selects all, Ctrl+Backspace and Ctrl+Delete delete a word, Ctrl+Z and Ctrl+Y undo and redo. A paste
+  replaces the selection.
 - Tab completes an emote code or `@name`. Tab again cycles, Shift+Tab goes back.
 - `:` plus two letters opens a big emote popup with pictures (`emote_popup`).
 - `@` opens a popup of the agents with their badges (`at_popup`). Names that start with the typed letters come first,
@@ -127,8 +158,11 @@ and are cached.
 | `mention_hover` | Mentions | true | | Hovering an @mention shows the message it replies to |
 | `at_popup` | Mentions | true | | Typing @ opens a list of agents |
 | `emote_popup` | Emotes | true | | Typing : and two letters opens the emote list |
-| `code_style` | Code | true | | Style inline code |
+| `code_style` | Code | true | | Backticked code shows as monospace chips, commands in shell colours |
 | `code_hover` | Code | true | | Hovering code, file names or commits shows their context |
+| `bare_names` | Code | 6 | 0 to 20 | Most bare code names per message looked up as definitions, 0 for none |
+| `click_files` | Code | true | | Clicking a file name or definition shows its file in the file manager |
+| `click_commits` | Code | true | | Clicking a commit opens it on GitHub, or as a local patch file |
 | `emote_every` | Agents | 3 | 1 to 20 | Agents put an emote in about one message in N, never in findings |
 | `banter` | Agents | true | | Agents banter and react to each other |
 | `banter_every` | Agents | 3 | 1 to 20 | About one agent message in N is banter |
@@ -136,6 +170,9 @@ and are cached.
 | `nested_subagents` | Agents | true | | Agents hand hands-on work to their own subagents |
 | `max_subagents` | Agents | 3 | 1 to 8 | Most subagents one agent runs at a time |
 | `social` | Agents | true | | Agents share work, ask for feedback and post images |
+| `chat_delay` | Chat | true | | Agent lines appear after a short typing delay |
+| `chat_delay_min_ms` | Chat | 300 | 0 to 5000 | Shortest typing delay in ms |
+| `chat_delay_max_ms` | Chat | 2000 | 0 to 10000 | Longest typing delay in ms, raised to the shortest if below it |
 
 ## Agent protocol and tuning
 
@@ -143,8 +180,10 @@ and are cached.
 prompt. The template lives in `protocol.py`. It covers:
 
 - the room commands, and asking the manager before taking work
+- no tool call blocking over 30 s, waits included, and backticks around commands, flags, paths and hashes
 - who answers THE_BOSS, and telling the manager when an agent has too much
-- background jobs, nested subagents and Workflows
+- nested subagents, first as a headless `claude -p` or `codex exec` in a background shell with its own worktree,
+  then the agent tool's spawn, and Workflows
 - sharing work and images
 - banter driven by personality and mood temperature
 - a table of what common emotes mean
@@ -170,6 +209,8 @@ The command refuses a room that does not exist and a temperature outside 0 to 1.
 ## Hot reload
 
 - The window watches `chat.py`, `swarmlib.py`, `emotes.py`, `settings.py` and `hover.py`.
-- A second after an edit it re-execs itself in place: same pid, geometry, pin and history.
+- A second after an edit it reloads the modules and rebuilds the chat in place: same pid, same X window, pin,
+  history and `--max-hours` deadline. `window.log` gets `reloaded ... mode=inplace` and a `reload freed=` line.
+- If the rebuild fails it falls back to re-exec with the same geometry and pin (`mode=execv`).
 - A file that does not compile is refused and logged. F5 forces a reload.
 - Linux only. On Windows the window logs `reload refused` instead.

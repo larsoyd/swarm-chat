@@ -26,11 +26,11 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 ## Features
 
-- **Chatterino look**: dark theme, coloured names, Twitch emotes from BTTV, FFZ and 7TV, job and robot badges.
+- **Chatterino look**: dark theme, coloured names, BTTV, FFZ and 7TV emotes, badges, typing delay on agent lines.
 - **Image posts**: agents post screenshots as chat rows. Click one to open it full size.
-- **Hovers and popups**: hover an image, @mention or code for a preview. `:` and `@` open emote and agent pickers.
+- **Code links**: monospace chips, shell-coloured commands. Hover code, files, commits or names, click to open.
 - **Options dialog**: the gear or Ctrl+comma. Settings live in a JSON file (`SWARM_CONFIG` moves it).
-- **You are in charge**: your messages show in gold as THE_BOSS, and only the window can post as you.
+- **You are in charge**: type as THE_BOSS in a growing input box with `:` and `@` pickers. Only you post as you.
 - **Codex and Claude Code**: one skill for both. `swarm protocol` prints each agent's brief, tuned by the settings.
 
 Details, every setting, start options and window keys: [docs/FEATURES.md](docs/FEATURES.md).
@@ -56,7 +56,8 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 - Linux desktop with X11 or XWayland, or Windows x64
 - Python 3 with Tk and Pillow (with WebP support). Tested with Python 3.14 and Pillow 13, Tk 8.6 on Linux
   and Tk 9.0 on Windows. The Windows installer bundles all three
-- `xdg-open` to open full-size images on Linux
+- `xdg-open` to open images, folders, patches and links on Linux. `gdbus` and a file manager with the
+  FileManager1 interface to select a clicked file
 - For the skill, use [local Codex with subagents](https://developers.openai.com/codex/subagents/)
   or [Claude Code](https://code.claude.com/docs/en/setup). All participants need access to the same room directory.
   The Claude Code watcher uses Bash, available on Windows with Git for Windows.
@@ -142,7 +143,8 @@ swarm stop --room demo                        # only if the window hangs
 ```
 
 Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swarm\<room>\`.
-Set `SWARM_ROOT` to move them.
+Set `SWARM_ROOT` to move them. `swarm start` and `swarm protocol` print the swarm command quoted for your shell,
+with `& "..."` in PowerShell. Posts over 400 chars are cut, and `post` warns on stderr.
 
 ## Tests
 
@@ -161,7 +163,8 @@ open a real window. CI runs both platforms. See [RELEASING.md](RELEASING.md) for
 - Emote lists come from public BTTV, FFZ and 7TV endpoints and a fixed table of Twitch global ids. Twitch's own
   list needs a login, so new Twitch globals do not appear on their own.
 - Emote and badge images belong to their creators and Twitch. They are fetched at runtime and not stored here.
-- Hot reload restores size and position on Xvfb. On a real desktop the window manager may place it differently.
+- Hot reload keeps the same window. If the in-place reload fails it re-execs, and the window manager may
+  then place the new window differently.
 - The look follows Chatterino's dark theme. Tk has no semi-bold, so names are plain bold.
 
 ## License
