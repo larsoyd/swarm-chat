@@ -13,6 +13,9 @@ Compare its SHA-256 with the release checksums before running it. The installers
 | macOS | `swarm-chat-X.Y.Z-macos.zip` | Extract the ZIP and open the app |
 | Windows x64 | `swarm-chat-X.Y.Z-setup.exe` | Run the setup executable |
 
+The Linux installer needs X11 and XCB libraries, including libxkbcommon-x11.
+See the Linux installer job in [CI](../.github/workflows/ci.yml) for the Ubuntu package list.
+
 Linux and macOS use your Python 3 with Tk and Pillow. Check them before installing.
 
 ```bash

@@ -75,6 +75,12 @@ its matching `installerbase`. On Windows install PyInstaller and Pillow as pinne
 python packaging/build.py --version 0.0.0 --binarycreator /path/to/binarycreator
 ```
 
+On Linux, run `python packaging/test_installer.py dist/swarm-chat-0.0.0-linux.run`
+in a disposable test environment. The native jobs use the same test with each platform's artifact.
+With IFW 4.11.1 and Python 3.14.10, two Linux install and removal cycles passed.
+Changing `RemoveTargetDir` to true made the user-file preservation check fail.
+The Linux wizard on Xvfb also warned on an existing checkout and preserved its permissions.
+
 The output goes to `dist`. For macOS, archive the app with `ditto` as in CI to retain executable modes.
 The installers are unsigned. On Windows, SmartScreen may warn on first launch.
 
