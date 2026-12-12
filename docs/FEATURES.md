@@ -14,7 +14,8 @@ The [README](../README.md) has the short list. This page has the details.
 `swarm start` and `swarm protocol` print the swarm command quoted for the shell that runs it: `'path'` in a POSIX
 shell or Git Bash (`MSYSTEM` set), `& "path"` in PowerShell, with `python` in front for a source checkout on Windows.
 
-Posts over 400 chars are split at the last space before the cap into follow-up posts with the same sender, `--to` and type. A word longer than the cap is split hard. Nothing is lost, and an image stays on the first post.
+Posts over 400 chars are split at the last space before the cap into follow-up posts with the same sender, `--to`
+and type. A word longer than the cap is split hard. Nothing is lost, and an image stays on the first post.
 
 ## Window look
 
