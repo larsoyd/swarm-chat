@@ -467,7 +467,7 @@ SHELL_WINDOWS = r"""
 $out = @(foreach ($w in (New-Object -ComObject Shell.Application).Windows()) {
   $p = $null; $sel = @()
   try { $p = $w.Document.Folder.Self.Path; $sel = @($w.Document.SelectedItems() | ForEach-Object { $_.Path }) } catch {}
-  if ($env:SWARM_CLOSE -and $p -and $p.StartsWith($env:SWARM_CLOSE, 'OrdinalIgnoreCase')) { $w.Quit() }
+  if ($env:SWARM_KEEP -and ($env:SWARM_KEEP -split ',') -notcontains [string][int64]$w.HWND) { $w.Quit() }
   [pscustomobject]@{ hwnd = [int64]$w.HWND; url = $w.LocationURL; path = $p; selected = $sel }
 })
 ConvertTo-Json -InputObject $out -Compress -Depth 3
@@ -484,8 +484,8 @@ ConvertTo-Json -InputObject $out -Compress -Depth 3
 
 FINDER_WINDOWS = """
 on run argv
-  set out to ""
   tell application "Finder"
+    set out to "#windows " & (count of every Finder window) & linefeed
     repeat with w in (every Finder window)
       try
         set p to POSIX path of (target of w as alias)
@@ -494,6 +494,8 @@ on run argv
         else
           set out to out & p & linefeed
         end if
+      on error e
+        set out to out & "!" & e & linefeed
       end try
     end repeat
   end tell
@@ -511,21 +513,16 @@ end tell
 return out
 """
 
-PREVIEW_DOCUMENTS = """
-on run argv
-  set out to ""
-  tell application "Preview"
-    repeat with d in (every document)
-      set p to path of d
-      if (count of argv) > 0 and p starts with item 1 of argv then
-        close d
-      else
-        set out to out & p & linefeed
-      end if
-    end repeat
-  end tell
-  return out
-end run
+# the window server list needs no apple events, names show only with screen recording access
+WINDOW_LIST = """
+ObjC.import('CoreGraphics')
+var all = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0)), out = []
+for (var i = 0; i < all.count; i++) {
+  var w = all.objectAtIndex(i), name = w.objectForKey('kCGWindowName')
+  out.push({pid: ObjC.unwrap(w.objectForKey('kCGWindowOwnerPID')), owner: ObjC.unwrap(w.objectForKey('kCGWindowOwnerName')),
+            name: name.isNil() ? null : ObjC.unwrap(name)})
+}
+JSON.stringify(out)
 """
 
 
@@ -569,6 +566,10 @@ class TestRealOpen(unittest.TestCase):
         return json.loads(r.stdout or "[]"), None
 
     def explorer(self, want, selected=None):
+        before, err = self.powershell(SHELL_WINDOWS)
+        self.assertIsNotNone(before, err)
+        keep = ",".join(str(w["hwnd"]) for w in before) or "0"
+
         def probe():
             wins, err = self.powershell(SHELL_WINDOWS)
             if wins is None:
@@ -576,7 +577,7 @@ class TestRealOpen(unittest.TestCase):
             hits = [w for w in wins if w["path"] and self.same(w["path"], want)
                     and (selected is None or any(self.same(s, selected) for s in w["selected"] or []))]
             return bool(hits), hits or wins
-        self.addCleanup(self.powershell, SHELL_WINDOWS, SWARM_CLOSE=str(self.dir))
+        self.addCleanup(self.powershell, SHELL_WINDOWS, SWARM_KEEP=keep)
         return probe
 
     def osascript(self, script, *args):
@@ -594,9 +595,9 @@ class TestRealOpen(unittest.TestCase):
         self.addCleanup(self.osascript, FINDER_WINDOWS, str(self.dir))
         return probe
 
-    def pids(self, name):
-        out = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True, timeout=10).stdout
-        return {int(p) for p in out.split()}
+    def pids(self):
+        out = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10).stdout
+        return dict(line.strip().split(None, 1) for line in out.splitlines() if line.strip())
 
     @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
     def test_windows_open_folder_shows_it_in_explorer(self):
@@ -634,22 +635,33 @@ class TestRealOpen(unittest.TestCase):
         self.poll(probe, "explorer window on the parent folder")
 
     @unittest.skipUnless(swarmlib.MACOS, "finder")
-    def test_macos_open_image_shows_it_in_preview(self):
-        known = self.pids("Preview")
+    def test_macos_open_image_shows_it_in_its_viewer(self):
+        known = self.pids()
+        handlers = {}
 
         def probe():
-            docs, err = self.osascript(PREVIEW_DOCUMENTS)
-            if docs is None:
-                return False, err
-            return any(self.same(d, self.png) for d in docs), docs
+            fresh = {pid: comm for pid, comm in self.pids().items() if pid not in known}
+            r = subprocess.run(["osascript", "-l", "JavaScript", "-e", WINDOW_LIST], capture_output=True, text=True,
+                               timeout=15)
+            wins = json.loads(r.stdout) if r.returncode == 0 else []
+            titled = [w for w in wins if self.png.name in (w["name"] or "")]
+            held = {}
+            for pid in fresh:
+                out = subprocess.run(["lsof", "-Fn", "-p", pid], capture_output=True, text=True, timeout=10).stdout
+                if str(self.png) in out:
+                    held[pid] = fresh[pid]
+            handlers.update(held, **{str(w["pid"]): w["owner"] for w in titled if str(w["pid"]) not in known})
+            owners = sorted({f"{w['owner']}:{w['name']}" for w in wins if str(w["pid"]) in fresh})
+            return bool(titled or held), {"titled": titled, "held": held, "new_windows": owners,
+                                          "err": r.stderr.strip()[-300:]}
 
         def close():
-            self.osascript(PREVIEW_DOCUMENTS, str(self.dir))
-            for pid in self.pids("Preview") - known:
-                os.kill(pid, signal.SIGTERM)
+            for pid, comm in handlers.items():
+                print(f"[realopen] kill pid={pid} comm={comm}", file=sys.stderr, flush=True)
+                os.kill(int(pid), signal.SIGTERM)
         self.addCleanup(close)
         self.chat.open(str(self.png))
-        self.poll(probe, "preview document for the image")
+        self.poll(probe, "window or open file naming the image")
 
     @unittest.skipUnless(swarmlib.MACOS, "finder")
     def test_macos_open_folder_shows_it_in_finder(self):
