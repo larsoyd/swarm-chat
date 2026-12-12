@@ -643,6 +643,31 @@ class TestRealOpen(unittest.TestCase):
         self.poll(probe, "explorer window with the file selected")
 
     @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
+    def test_windows_diag_reveal_into_open_window(self):
+        probe = self.explorer(self.dir, selected=self.png)
+        self.chat.open(str(self.dir))
+        self.poll(self.explorer(self.dir), "explorer window on the folder")
+        time.sleep(2)
+        self.reveal(self.png)
+        self.poll(probe, "selection in the already open window")
+
+    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
+    def test_windows_diag_reveal_twice(self):
+        probe = self.explorer(self.dir, selected=self.png)
+        self.reveal(self.png)
+        self.poll(self.explorer(self.dir), "explorer window on the folder")
+        time.sleep(2)
+        self.reveal(self.png)
+        self.poll(probe, "selection after the second reveal")
+
+    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
+    def test_windows_diag_reveal_older_file(self):
+        probe = self.explorer(self.dir, selected=self.png)
+        time.sleep(5)
+        self.reveal(self.png)
+        self.poll(probe, "selection of a file made 5s before")
+
+    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
     def test_windows_reveal_missing_file_opens_its_folder(self):
         probe = self.explorer(self.dir)
         self.reveal(self.dir / "gone.png")
