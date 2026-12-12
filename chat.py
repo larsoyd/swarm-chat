@@ -5,6 +5,7 @@ import json
 import math
 import os
 import queue
+import random
 import re
 import subprocess
 import sys
@@ -47,6 +48,20 @@ def clock(ts):
     # strftime has no portable unpadded hour
     t = time.localtime(ts)
     return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} "
+
+
+def schedule(lines, rng, lo, hi, last=0.0):
+    # typing delay by length, in order, staggered, and an instant line pulls earlier ones forward
+    out = []
+    for at, length, instant in lines:
+        if instant:
+            out = [min(t, at) for t in out]
+            last = at
+        else:
+            typed = at + min(hi, rng.uniform(lo, lo + (hi - lo) / 4) + (hi - lo) * length / 800)
+            last = max(last, min(at + hi, max(typed, last + rng.uniform(lo / 2, lo))))
+        out.append(last)
+    return out
 
 
 def icons():
@@ -465,6 +480,9 @@ class Chat:
         self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
         self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, {}, 0, []
         self.ready, self.cfg = False, settings.load()
+        # agent lines that arrived but still wait for their typing delay, seeded so tests repeat
+        self.waiting, self.last, self.replayed = [], 0.0, False
+        self.rng = random.Random(os.environ.get("SWARM_DELAY_SEED"))
         self.starts, self.pictures, self.claimed = [], {}, None
         self.size = self.base = a.font_size
         self.tk = root = tk.Tk(className="swarm-chat")
@@ -1073,8 +1091,8 @@ class Chat:
         self.claims()
         msgs, self.offset = lib.read_from(self.dir / "chat.jsonl", self.offset)
         for m in msgs:
-            self.history.append(m)
-            self.show(m)
+            self.arrive(m)
+        self.replayed = True
         if msgs:
             self.retitle()
         if any(m.get("type") == "end" for m in msgs):
@@ -1087,6 +1105,33 @@ class Chat:
             self.ready = True
             log(f"ready messages={len(self.history)}")
         self.tk.after(self.poll, self.tick)
+
+    def arrive(self, m):
+        # history replays at once, the boss and the room's own notices never wait
+        now, cfg = time.monotonic(), self.cfg
+        if not self.replayed or not cfg["chat_delay"] or m["from"] in (lib.BOSS, lib.SYSTEM) or m.get("type") == "end":
+            self.release(float("inf"))
+            self.display(m)
+            self.last = now
+            return
+        lo = cfg["chat_delay_min_ms"] / 1000
+        t = schedule([(now, len(m["text"]), False)], self.rng, lo, max(lo, cfg["chat_delay_max_ms"] / 1000),
+                     self.last)[0]
+        self.last = t
+        self.waiting.append((t, m))
+        log(f"delay from={lib.label(m['from'])} ms={(t - now) * 1000:.0f} waiting={len(self.waiting)}")
+        self.tk.after(int((t - now) * 1000) + 1, self.release)
+
+    def release(self, until=None):
+        until = time.monotonic() if until is None else until
+        while self.waiting and self.waiting[0][0] <= until:
+            self.display(self.waiting.pop(0)[1])
+            self.retitle()
+            self.stick()
+
+    def display(self, m):
+        self.history.append(m)
+        self.show(m)
 
     def send(self, _event):
         if self.query is not None:
