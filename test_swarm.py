@@ -2178,6 +2178,20 @@ class TestWindow(unittest.TestCase):
         self.assertIn(f"\nStartupWMClass={window_class}\n", entry)
         self.assertTrue(Path(self.env["XDG_DATA_HOME"], "icons", "hicolor", "72x72", "apps", "swarm-chat.png").exists())
 
+    def test_options_dialog_shares_the_window_class(self):
+        # a dialog with its own class gets its own dock tile with a generic icon
+        self.start()
+        self.focus()
+        self.keys("ctrl+comma")
+        classes = []
+        for wid in (window_ids(self.x.display, "swarm: g")[0], self.options_window()):
+            out = subprocess.run(["xprop", "-id", wid, "WM_CLASS"], capture_output=True, text=True,
+                                 env=dict(os.environ, DISPLAY=self.x.display), timeout=10).stdout
+            classes.append(out.split("=", 1)[1].split(",")[1].strip().strip('"'))
+        entry = Path(self.env["XDG_DATA_HOME"], "applications", "swarm-chat.desktop").read_text()
+        self.assertEqual(classes[1], classes[0])
+        self.assertIn(f"\nStartupWMClass={classes[1]}\n", entry)
+
     def test_start_survives_unwritable_data_home(self):
         blocker = Path(self.root, "not-a-dir")
         blocker.write_text("")

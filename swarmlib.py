@@ -28,6 +28,8 @@ BOSS_NAME = settings.load()["boss_name"]
 BOSS_ALIASES = {BOSS, "the_boss", BOSS_NAME.lower()}
 BOSS_AT = re.compile(rf"@(?:{'|'.join(map(re.escape, BOSS_ALIASES))})\b", re.I)
 WINDOW_CLASS = "swarm-chat"
+# tk capitalises the class of the main window, the other toplevels have to match it
+WINDOW_X_CLASS = WINDOW_CLASS.capitalize()
 BADGE_DIR = Path(__file__).resolve().parent / "badges"
 
 
@@ -53,7 +55,7 @@ def data_home():
 def install_desktop(home, swarm):
     # tk capitalises the class, a wayland dock looks it up as the app id
     entry = "\n".join(["[Desktop Entry]", "Type=Application", "Name=swarm chat", f'Exec="{swarm}" start',
-                       f"Icon={WINDOW_CLASS}", f"StartupWMClass={WINDOW_CLASS.capitalize()}", "NoDisplay=true", ""])
+                       f"Icon={WINDOW_CLASS}", f"StartupWMClass={WINDOW_X_CLASS}", "NoDisplay=true", ""])
     files = {home / "applications" / f"{WINDOW_CLASS}.desktop": entry.encode()}
     for px in (36, 72):
         files[home / "icons" / "hicolor" / f"{px}x{px}" / "apps" / f"{WINDOW_CLASS}.png"] = \

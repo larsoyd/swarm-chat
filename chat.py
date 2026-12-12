@@ -344,7 +344,7 @@ class Hover:
     # one borderless frame by the mouse, shared by image, mention and code hovers
     def __init__(self, chat):
         self.chat, self.key, self.job, self.shown, self.at = chat, None, None, False, (0, 0)
-        self.top = top = tk.Toplevel(chat.tk, bg=BORDER, padx=1, pady=1)
+        self.top = top = tk.Toplevel(chat.tk, class_=lib.WINDOW_X_CLASS, bg=BORDER, padx=1, pady=1)
         # without its own title a toplevel made after a reload takes the chat title
         top.title("swarm hover")
         top.overrideredirect(True)
@@ -428,7 +428,7 @@ class Options:
     # chatterino style settings, every page and control comes from settings.SPEC
     def __init__(self, chat):
         self.chat, self.pages = chat, settings.pages()
-        self.win = win = tk.Toplevel(chat.tk, bg=WINDOW)
+        self.win = win = tk.Toplevel(chat.tk, class_=lib.WINDOW_X_CLASS, bg=WINDOW)
         win.title("swarm options")
         # a pinned main window would otherwise cover the dialog
         win.transient(chat.tk)
