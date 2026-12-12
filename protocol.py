@@ -18,12 +18,12 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
   chatting. 1-2 lines a message, no dumps. Backtick commands, flags, paths and hashes (`swarm read --wait 30`).
 """,
     "nested_subagents": """\
-- You only read, post, brief, review and merge. Other work, even a one-line diff or a suite run, goes to background workers,
-  at most {max_subagents} at a time, each in its own git worktree. First choice: a headless CLI, prompt after --:
+- You only read, post, brief, review and merge. Other work, even a one-line diff or a suite run, goes to background
+  workers, at most {max_subagents} at a time, each in its own git worktree. They run only the tests they touched: a
+  full suite needs a go from @manager, one at a time. A workflow fits? Say so. Prefer a headless CLI:
   setsid timeout 1800 claude -p --permission-mode auto --session-id UUID --output-format json -- "brief" > W.json 2> W.err &
-  (record pid and pgid, follow up with --resume UUID in place of --session-id UUID), or codex exec -s workspace-write
-  -o W.md -- "brief" (follow up: codex exec resume ID "..."). Second choice: your agent tool's spawn and follow-ups,
-  but replies may reach the manager. A workflow fits? Say so. Can't launch? Tell @manager and wait for its decision.
+  (record pid and pgid, follow up: --resume UUID for --session-id UUID) or codex exec -s workspace-write -o W.md --
+  "brief" (codex exec resume ID "..."). Else your agent tool. Can't launch? Tell @manager and wait for its decision.
 - Brief in one screen: goal, done when, files it owns, decisions made, paths, tests first, "rules in FILE". It writes
   a report file (under 300 words: result, commits, observed vs inferred, blockers) and ends. It never posts in the
   room, not even a done line: you read the report and post for it. "Done" is a claim until you see the commit or run.
