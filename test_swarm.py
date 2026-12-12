@@ -1401,6 +1401,11 @@ class TestWindowLife(unittest.TestCase):
 
 
 MAGENTA = lambda p: p[0] > 200 and p[1] < 60
+
+
+def near(p, colour, tol=12):
+    # glyph cores only, anti-aliasing shifts exact colours between font builds
+    return all(abs(a - int(colour[i:i + 2], 16)) <= tol for a, i in zip(p, (1, 3, 5)))
 CYAN = lambda p: p[0] < 60 and p[1] > 200 and p[2] > 200
 
 
@@ -2513,8 +2518,7 @@ class TestWindow(unittest.TestCase):
         px = im.load()
         under = lambda f: [y for x in range(im.width) for y in range(bands[3][1] + 1, im.height) if f(px[x, y])]
         self.assertTrue(under(lambda p: p == gold), "replied name in gold inside the frame under the row")
-        code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
-        self.assertGreater(len(under(lambda p: p == code_fg)), 20, "code chip styled like the chat row")
+        self.assertGreater(len(under(lambda p: near(p, chat.CODE))), 20, "code chip styled like the chat row")
         self.assertGreater(len(under(MAGENTA)), 100, "emote drawn as an image")
         self.assertIn("[chat] cursor kind=mention value=hand2", self.wlog())
         maps = [l for l in self.wlog().splitlines() if "[chat] hover mapped" in l]
@@ -2551,9 +2555,8 @@ class TestWindow(unittest.TestCase):
         im = self.shot(str(Path(SHOT).with_name("swarm-code.png")))
         px, bands = im.load(), self.bands(im)
         self.assertEqual(len(bands), 5, f"five rows, the last joins the empty area {bands}")
-        code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
-        self.assertGreater(sum(px[x, y] == code_fg for x in range(700) for y in range(bands[0][0], bands[0][1])), 20,
-                           "code span has its own colour")
+        self.assertGreater(sum(near(px[x, y], chat.CODE) for x in range(700) for y in range(bands[0][0], bands[0][1])),
+                           20, "code span has its own colour")
         dim = tuple(int(chat.LINK[i:i + 2], 16) for i in (1, 3, 5))
         for b in bands[2:4]:
             run = max(sum(1 for x in range(150, 700) if px[x, y] == dim) for y in range(b[0], b[1]))
@@ -2722,7 +2725,7 @@ class TestWindow(unittest.TestCase):
         rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
         self.assertTrue(all(min(rgb(c)) > 170 for c in chat.CHIP_FG.values()), "chip colours count as light text")
         # counted right of the badge, its teal edge can match a chip colour
-        count = lambda b, kind: sum(px[x, y] == rgb(chat.CHIP_FG.get(kind, chat.CODE)) for x in range(100, 700)
+        count = lambda b, kind: sum(near(px[x, y], chat.CHIP_FG.get(kind, chat.CODE)) for x in range(100, 700)
                                     for y in range(b[0], b[1]))
         self.assertGreater(count(bands[0], "plain"), 5, "plain chip words in the code colour")
         self.assertEqual({px[x, bands[0][0] + 1] for x in range(150, 700)}, {px[5, bands[0][0] + 1]},
