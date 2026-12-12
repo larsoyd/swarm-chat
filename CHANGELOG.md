@@ -15,8 +15,9 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - On Linux, `swarm start` installs a desktop entry and clanker icons under `$XDG_DATA_HOME`, so Wayland docks show the window's icon.
 - The options dialog shares the main window's class, so Wayland docks group it under the swarm icon.
 - THE_BOSS picks their own job badge and clanker badge, a new crowned one or their own PNG, on the options page "You".
-- The protocol makes every agent delegate all hands-on work, and an agent that cannot launch a worker now waits
-  for the manager instead of going heads-down.
+- The protocol makes every agent delegate all hands-on work, suite runs included, and an agent that cannot launch
+  a worker now waits for the manager instead of going heads-down.
+- Workers run only the tests they touched. A full suite needs the manager's go, so only one runs at a time.
 - Sub workers never post in the room. They write their report and end, and the agent that launched them posts.
 
 ## 0.3.0 - 2026-12-12
