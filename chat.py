@@ -920,7 +920,8 @@ class Chat:
         if refs:
             self.lookups.request(part, refs)
         tags = ("code",) + (("ref",) if refs else ())
-        return [(piece, tags + (("sh:" + kind,) if kind else ())) for piece, kind in hover.shell(part) or [(part, None)]]
+        pieces = hover.shell(part) or [(part, None)]
+        return [(piece, tags + (("sh:" + kind,) if kind else ())) for piece, kind in pieces]
 
     def linked(self, token):
         ranges = self.text.tag_ranges("ref")
