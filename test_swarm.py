@@ -15,6 +15,7 @@ import types
 import unittest
 import unittest.mock
 import urllib.parse
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -1499,9 +1500,9 @@ class TestChoiceDialog(unittest.TestCase):
     def test_choice_setting_is_a_dropdown(self):
         root = tempfile.mkdtemp(prefix="swarm-choice-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with Xvfb() as x:
+        with gui_display() as display:
             r = subprocess.run([sys.executable, "-c", CHOICE_DIALOG], capture_output=True, text=True, timeout=30,
-                               cwd=HERE, env=gui_env(root, x.display))
+                               cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         import chat
         got = json.loads(r.stdout.splitlines()[-1])
@@ -1537,8 +1538,8 @@ class TestNamedBossWindow(unittest.TestCase):
     def test_window_uses_the_boss_name(self):
         root = tempfile.mkdtemp(prefix="swarm-named-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with Xvfb() as x:
-            env = gui_env(root, x.display)
+        with gui_display() as display:
+            env = gui_env(root, display)
             Path(env["SWARM_CONFIG"]).write_text(json.dumps({"boss_name": "Chief_9", "chat_delay": False}))
             r = subprocess.run([sys.executable, "-c", NAMED_BOSS_WINDOW, str(Path(root, "g"))], capture_output=True,
                                text=True, timeout=30, cwd=HERE, env=env)
@@ -1616,9 +1617,9 @@ class TestBrowseOwnBadge(unittest.TestCase):
         root = tempfile.mkdtemp(prefix="swarm-browse-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         own = str(Path(root, "me.png"))
-        with Xvfb() as x:
+        with gui_display() as display:
             r = subprocess.run([sys.executable, "-c", BROWSE_DIALOG, own], capture_output=True, text=True, timeout=30,
-                               cwd=HERE, env=gui_env(root, x.display))
+                               cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout.splitlines()[-1])
         self.assertEqual(got["label"], "Browse...")
@@ -1634,9 +1635,9 @@ class TestBadgeChoiceDialog(unittest.TestCase):
         import settings
         root = tempfile.mkdtemp(prefix="swarm-badge-choice-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with Xvfb() as x:
+        with gui_display() as display:
             r = subprocess.run([sys.executable, "-c", BADGE_DIALOG], capture_output=True, text=True, timeout=30,
-                               cwd=HERE, env=gui_env(root, x.display))
+                               cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout.splitlines()[-1])
         jobs = {b: "blank36" if b in ("none", "glitchcon") else b for b in settings.CHOICES["boss_badge"]}
@@ -1700,9 +1701,9 @@ class TestOptionsLayout(unittest.TestCase):
     def layout(self, size):
         root = tempfile.mkdtemp(prefix="swarm-options-layout-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with Xvfb() as x:
+        with gui_display() as display:
             r = subprocess.run([sys.executable, "-c", OPTIONS_LAYOUT, str(size)], capture_output=True, text=True,
-                               timeout=30, cwd=HERE, env=gui_env(root, x.display))
+                               timeout=30, cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout.splitlines()[-1])
 
@@ -1779,6 +1780,19 @@ class TestHover(unittest.TestCase):
     def test_bare_refs_find_both_ends_of_a_range(self):
         self.assertEqual(self.bare("runs 49ba09d..1b7c40a"), [("49ba09d", ("commit", "49ba09d")),
                                                              ("1b7c40a", ("commit", "1b7c40a"))])
+        self.assertEqual(self.bare("runs 49ba09d..def5678"), [("49ba09d", ("commit", "49ba09d")),
+                                                             ("def5678", ("commit", "def5678"))])
+        self.assertEqual(self.bare("abc1234..def5678"), [("abc1234", ("commit", "abc1234")),
+                                                        ("def5678", ("commit", "def5678"))])
+        self.assertEqual(self.bare("abc1234...def5678"), [("abc1234", ("commit", "abc1234")),
+                                                         ("def5678", ("commit", "def5678"))])
+
+    def test_bare_refs_keep_dotted_file_names_beside_ranges(self):
+        self.assertEqual(self.bare("setup.py a.b.json ../x.py notes.md:12"),
+                         [("setup.py", ("file", "setup.py", 0, 0)), ("a.b.json", ("file", "a.b.json", 0, 0)),
+                          ("../x.py", ("file", "../x.py", 0, 0)), ("notes.md:12", ("file", "notes.md", 12, 12))])
+        self.assertEqual(self.bare("see README.md... then"), [("README.md", ("file", "README.md", 0, 0))])
+        self.assertEqual(self.bare("chat.py.. then"), [("chat.py", ("file", "chat.py", 0, 0))])
 
     def test_bare_names_are_code_shaped(self):
         got = self.h.bare_names("run test_click_commit_opens, then wait_ready. call tokenize() and hover.lookup() "
@@ -2103,9 +2117,11 @@ class TestBadges(unittest.TestCase):
         import emotes
         import settings
         own = self.own_png()
+        typed = own.parent / ".." / own.parent.name / own.name
         for bot in ("none", "pixel"):
-            cfg = dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(own))
-            self.assertEqual(emotes.badges_for("boss", cfg), ["broadcaster", str(own)])
+            cfg = dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(typed))
+            # the setting is stored as typed, badges use the real path
+            self.assertEqual(emotes.badges_for("boss", cfg), ["broadcaster", str(own.resolve())])
         self.assertEqual([emotes.badge_source(str(own), px) for px in (18, 72)], [str(own)] * 2)
 
     def test_missing_or_broken_own_image_falls_back_to_the_variant(self):
@@ -2122,7 +2138,7 @@ class TestBadges(unittest.TestCase):
                     got = emotes.badges_for("boss", dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(path)))
                 self.assertEqual(got, want, (path.name, bot))
             # one line per file, not one per chat line
-            lines = re.findall(rf"\[badge\] own image unreadable path={re.escape(str(path))} err=\w+", err.getvalue())
+            lines = re.findall(rf"\[badge\] own image unreadable path={re.escape(str(path.resolve()))} err=\w+", err.getvalue())
             self.assertEqual(len(lines), 1, err.getvalue())
 
     def test_badge_source_by_size(self):
@@ -2227,6 +2243,16 @@ class Xvfb:
     def __exit__(self, *exc):
         os.killpg(self.pgid, signal.SIGTERM)
         self.proc.wait(timeout=10)
+
+
+@contextmanager
+def gui_display():
+    # windows and macos open real windows, linux gets a private xvfb
+    if swarmlib.WINDOWS or swarmlib.MACOS:
+        yield ""
+        return
+    with Xvfb() as x:
+        yield x.display
 
 
 def gui_env(root, display):
@@ -3560,8 +3586,16 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: not pgid_alive(self.pgid), 10, "window exit after stop")
 
     def move(self, x, y):
-        subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y)], env=dict(os.environ, DISPLAY=self.x.display),
-                       timeout=10)
+        env = dict(os.environ, DISPLAY=self.x.display)
+        at = subprocess.run(["xdotool", "getmouselocation", "--shell"], env=env, capture_output=True, text=True,
+                            timeout=10).stdout
+        # older xdotool waits 15 s on --sync when the pointer is already there
+        sync = [] if f"X={x}\nY={y}\n" in at else ["--sync"]
+        subprocess.run(["xdotool", "mousemove", *sync, str(x), str(y)], env=env, timeout=10)
+
+    def click_at(self, x, y):
+        self.move(x, y)
+        subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
 
     def away(self, n):
         # off the window, so the text widget gets a leave
@@ -3686,8 +3720,7 @@ class TestWindow(unittest.TestCase):
         ada, mention = spot(bands[0], colour), spot(bands[2], colour)
         boss = spot(bands[1], (0xff, 0xd7, 0x5f))
         centre = lambda hits: (sum(h[0] for h in hits) // len(hits), sum(h[1] for h in hits) // len(hits))
-        click = lambda hits: subprocess.run(["xdotool", "mousemove", "--sync", *map(str, centre(hits)), "click", "1"],
-                                            env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        click = lambda hits: self.click_at(*centre(hits))
         self.move(*centre(ada))
         wait_for(lambda: self.cursor() == "kind=name value=hand2", 5, "hand over a name")
         self.focus()

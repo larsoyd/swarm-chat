@@ -19,6 +19,8 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
   a worker now waits for the manager instead of going heads-down.
 - Workers run only the tests they touched. A full suite needs the manager's go, so only one runs at a time.
 - Sub workers never post in the room. They write their report and end, and the agent that launched them posts.
+- Code links cover calls with arguments like `load(path)` and both ends of a commit range `a..b`.
+- SKILL.md tells managers to run one room read per tool call.
 
 ## 0.3.0 - 2026-12-12
 
