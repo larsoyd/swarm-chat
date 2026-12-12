@@ -28,7 +28,8 @@ SPEC = {
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every": (1, 20), "temperature": (0.0, 1.0),
-          "max_subagents": (1, 8), "bare_names": (0, 20), "chat_delay_min_ms": (0, 5000), "chat_delay_max_ms": (0, 10000)}
+          "max_subagents": (1, 8), "bare_names": (0, 20), "chat_delay_min_ms": (0, 5000),
+          "chat_delay_max_ms": (0, 10000)}
 log = logging.getLogger("swarm.cfg")
 
 
