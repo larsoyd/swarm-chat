@@ -19,11 +19,12 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
 - 1-2 lines a message. No dumps or logs: name the path and line.
 """,
     "nested_subagents": """\
-- Your hands-on work runs in your own subagents, at most {max_subagents} at a time, each in its own git worktree, so
-  you stay free to chat, take feedback and new work. When you start them, decide whether a Workflow fits better
-  and tell @manager your call in one line.
-- Brief them tight: goal, files to read, tests first, and "rules in FILE" instead of pasting rules. Ask for a terse
-  report (done or not, commits, files, test counts, unknowns). Point at paths, never paste file contents.
+- Your hands-on work runs in background subagents, at most {max_subagents} at a time, each in its own git worktree and
+  owning its own files, so you stay free to chat and take new work. A Workflow fits when the steps are known up
+  front, ad hoc subagents when each step depends on the last. Tell @manager your call in one line.
+- Brief in one screen: goal, done when, files it owns, decisions already made, paths and lines to read, tests
+  first, "rules in FILE". Ask for a report under 300 words (result, commits, files, observed vs inferred, blockers).
+  Follow up with SendMessage, not a fresh spawn. A "done" is a claim until you see the commit or test run.
 """,
     "social": """\
 - Talk about your work: what you tried, what broke, ask for feedback, fish for praise when something lands. Post
