@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import bisect
+import ctypes
 import gc
 import importlib.util
 import json
@@ -117,6 +118,25 @@ def draw_gear(canvas, px, colour):
 
 def log(msg):
     print(f"[chat] {msg}", file=sys.stderr, flush=True)
+
+
+def explorer_select(path):
+    # 0 once explorer shows the folder with the file selected, a missing file has no item id
+    shell, ole = ctypes.windll.shell32, ctypes.windll.ole32
+    shell.ILCreateFromPathW.restype = ctypes.c_void_p
+    shell.ILCreateFromPathW.argtypes = (ctypes.c_wchar_p,)
+    shell.SHOpenFolderAndSelectItems.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint)
+    shell.ILFree.argtypes = (ctypes.c_void_p,)
+    pidl = shell.ILCreateFromPathW(str(path))
+    if not pidl:
+        return "no item id"
+    started = ole.CoInitialize(None) >= 0
+    try:
+        return shell.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+    finally:
+        shell.ILFree(pidl)
+        if started:
+            ole.CoUninitialize()
 
 
 def freed(ref):
@@ -1118,8 +1138,7 @@ class Chat:
     def reveal(self, path):
         # the file manager selects the file, its folder opens when that fails
         if lib.WINDOWS:
-            # a quoted "/select,path" opens Documents, so the path goes in its own argument
-            argv = ["explorer", "/select,", str(path)]
+            argv = ["shell32"]
         elif lib.MACOS:
             argv = ["open", "-R", str(path)]
         else:
@@ -1127,15 +1146,15 @@ class Chat:
             argv = ["gdbus", "call", "--session", "--dest", fm, "--object-path", "/org/freedesktop/FileManager1",
                     "--method", fm + ".ShowItems", f"['{path.as_uri()}']", ""]
         try:
-            # explorer shows Documents for a missing file and exits 1 either way
-            if lib.WINDOWS and not path.exists():
-                raise FileNotFoundError(path)
-            code = lib.spawn([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], 10, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL).wait(15)
+            if lib.WINDOWS:
+                code = explorer_select(path)
+            else:
+                code = lib.spawn([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], 10,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).wait(15)
         except (OSError, subprocess.TimeoutExpired) as e:
             code = type(e).__name__
         log(f"open kind=file path={path} with={argv[0]} code={code}")
-        if code and not (lib.WINDOWS and code == 1):
+        if code:
             self.open(str(path.parent))
 
     def browse(self, sha):
