@@ -2271,6 +2271,25 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.wlog().count("[chat] delay "), 3, "the boss line never waits")
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_mention_hover_fits_a_narrow_window(self):
+        self.start()
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        subprocess.run(["xdotool", "windowsize", "--sync", wid, "600", "500"], env=dict(os.environ, DISPLAY=self.x.display),
+                       timeout=10)
+        self.post("boss", "ship the parser first and then " + "make it fast and keep it small " * 4)
+        self.post("ada", "on it @THE_BOSS")
+        wait_for(lambda: "shown ada: on it @THE_BOSS" in self.wlog(), 5, "mention row")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/narrow.png")
+        px, bands = im.load(), self.bands(im)
+        gold = [(x, y) for x in range(150, 600) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
+        self.move(sum(g[0] for g in gold) // len(gold), sum(g[1] for g in gold) // len(gold))
+        wait_for(lambda: "[chat] hover kind=mention" in self.wlog(), 5, "mention hover")
+        time.sleep(0.3)
+        self.shot(str(Path(SHOT).with_name("swarm-hover-mention-narrow.png")))
+        box = [l for l in self.wlog().splitlines() if "[chat] hover kind=mention" in l][-1].split(" box=")[1]
+        self.assertLessEqual(int(box.split("x")[0]), 600 - 2 * 8, f"no wider than the chat text {box}")
+
     def test_chat_delay_off_shows_at_once(self):
         Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"chat_delay": False}))
         self.start(instant=False)

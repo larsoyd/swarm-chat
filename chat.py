@@ -979,7 +979,9 @@ class Chat:
             row = [(clock(m["ts"]), ("dim",)), (f"{who}:", ("n:" + m["from"],)), (" ", ())] + self.pieces(text)
             self.dress(row)
             zero, tall = self.font.measure("0"), self.font.metrics("linespace")
-            lines = hover.wrap(row, self.measure, MENTION_WRAP * zero)
+            # no wider than the chat text, its margins and the frame's own padding and border taken off
+            room = self.text.winfo_width() - 2 * round(8 * self.size / BASE_PT) - 2 * 8 - 2
+            lines = hover.wrap(row, self.measure, min(MENTION_WRAP * zero, room))
             cols = -(-max(sum(self.measure(p, tags) for p, tags in line) for line in lines) // zero)
             # a line an emote makes taller counts as more text lines
             rows = sum(-(-max([tall] + [p.height() for p, _ in ln if not isinstance(p, str)]) // tall) for ln in lines)
