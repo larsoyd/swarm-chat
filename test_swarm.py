@@ -2996,11 +2996,18 @@ class TestWindow(unittest.TestCase):
         self.assertGreater(rows.get((0x4c, 0x2c, 0x31), 0) + rows.get((0x50, 0x30, 0x35), 0), 5000, "mention row")
         self.assertGreater(rows.get((0x0e, 0x43, 0x71), 0) + rows.get((0x13, 0x48, 0x76), 0), 5000, "boss row")
         self.assertGreater(rows.get((0x22, 0x22, 0x22), 0), 5000, "alternate row")
+        # sample the fixture colours until a different frame appears
         frames = set()
-        for i in range(6):
-            im = self.shot(f"{self.root}/f{i}.png")
-            frames.add(sum(p[2] for p in im.get_flattened_data() if p[0] > 200 and p[1] < 60))
-            time.sleep(0.03 * i)
+        deadline = time.monotonic() + 4
+        for i in range(40):
+            im = self.shot(f"{self.root}/frame.png")
+            colours = {rgb: count for count, rgb in im.getcolors(im.width * im.height)}
+            count, blue = max((colours.get((255, 0, b), 0), b) for b in (255, 59, 119))
+            if count > 800:
+                frames.add(blue)
+            if len(frames) > 1 or time.monotonic() >= deadline:
+                break
+            time.sleep(0.013 * (i % 5))
         self.assertIn("[chat] shown cog: @THE_BOSS Clap for you", self.wlog())
         self.assertIn("[chat] shown cog: @THE_BOSS no double", self.wlog())
         self.assertGreater(len(frames), 1, f"catJAM frames should cycle\n{self.wlog()[-1500:]}")
