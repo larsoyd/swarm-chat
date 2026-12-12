@@ -2,7 +2,7 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
-## 0.4.0 - unreleased
+## 0.4.0 - 2026-12-12
 
 - Hot reload loads settings before the modules that read it, so an update that adds a setting no longer refuses to reload.
 - The options dialog sizes itself to its largest page, wraps long labels and lines up every control in one column, and badge dropdowns are wide enough for their names.
