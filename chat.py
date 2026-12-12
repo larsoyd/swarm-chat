@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import bisect
+import ctypes
 import gc
 import importlib.util
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import weakref
 import tkinter as tk
 import tkinter.font as tkfont
@@ -91,6 +93,70 @@ def icons():
 BADGE_CHOICES = {"boss_badge": "{}", "boss_clanker": "clanker-{}"}
 # text options that hold a file path get a browse button with these file types
 PICK_FILES = {"boss_clanker_image": [("PNG images", "*.png"), ("All files", "*")]}
+# the portal file chooser stays open this long before the pick counts as cancelled
+PICK_SECS = 1800
+# the portal answers only the connection that asked, so one process subscribes, calls and waits
+PICK_HELPER = """
+import json, os, sys
+try:
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+except Exception as e:
+    print(f"{type(e).__name__}: {e}", file=sys.stderr)
+    sys.exit(3)
+parent, title, types = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+token = f"swarm{os.getpid()}"
+path = f"/org/freedesktop/portal/desktop/request/{bus.get_unique_name()[1:].replace('.', '_')}/{token}"
+loop, got = GLib.MainLoop(), []
+bus.signal_subscribe(None, "org.freedesktop.portal.Request", "Response", path, None, 0,
+                     lambda *a: got.extend(a[5].unpack()) or loop.quit())
+filters = [(name, [(0, glob)]) for name, glob in types]
+opts = {"handle_token": GLib.Variant("s", token), "filters": GLib.Variant("a(sa(us))", filters),
+        "current_filter": GLib.Variant("(sa(us))", filters[0]), "modal": GLib.Variant("b", True)}
+try:
+    bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                  "org.freedesktop.portal.FileChooser", "OpenFile", GLib.Variant("(ssa{sv})", (parent, title, opts)),
+                  GLib.VariantType("(o)"), 0, 10000, None)
+except GLib.Error as e:
+    print(e.message, file=sys.stderr)
+    sys.exit(3)
+loop.run()
+print(json.dumps(got[1].get("uris", [])))
+sys.exit(min(got[0], 2))
+"""
+
+
+def window_id(win):
+    # unless a wm reparents, tk names its inner window, the toplevel is its x11 parent
+    if win.tk.call("tk", "windowingsystem") != "x11":
+        return ""
+    x = ctypes.CDLL("libX11.so.6")
+    x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
+    x.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, *[ctypes.c_void_p] * 4]
+    x.XFree.argtypes = x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    dpy = x.XOpenDisplay(win.winfo_screen().encode())
+    up, kids, n = ctypes.c_ulong(), ctypes.c_void_p(), ctypes.c_uint()
+    x.XQueryTree(dpy, win.winfo_id(), ctypes.byref(ctypes.c_ulong()), ctypes.byref(up), ctypes.byref(kids),
+                 ctypes.byref(n))
+    x.XFree(kids)
+    x.XCloseDisplay(dpy)
+    return f"x11:{up.value:x}"
+
+
+def pick_file(key, parent):
+    # the picked paths, empty on cancel, None when no portal answered
+    try:
+        proc = lib.spawn(["/usr/bin/python3", "-I", "-c", PICK_HELPER, parent, settings.SPEC[key][2],
+                          json.dumps(PICK_FILES[key])], PICK_SECS, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True)
+        out, err = proc.communicate()
+        code = proc.returncode
+    except OSError as e:
+        code, out, err = type(e).__name__, "[]", str(e)
+    paths = [urllib.parse.unquote(urllib.parse.urlsplit(u).path) for u in json.loads(out or "[]")]
+    why = f" why={' '.join(err.split())[-200:]!r}" if code not in (0, 1) else ""
+    log(f"browse kind=portal key={key} code={code} path={paths[0] if paths else ''}{why}")
+    return None if code == 3 or isinstance(code, str) else paths
 
 
 def at_hits(query, recent):
@@ -535,9 +601,28 @@ class Options:
 
     def browse(self, row, key, var):
         def pick():
-            path = filedialog.askopenfilename(parent=self.win, filetypes=PICK_FILES[key])
-            if path:
-                var.set(path)
+            if lib.WINDOWS or lib.MACOS:
+                return ask(None)
+            done, parent = queue.Queue(), window_id(self.win)
+            threading.Thread(target=lambda: done.put(pick_file(key, parent)), daemon=True).start()
+            wait(done)
+
+        def wait(done):
+            try:
+                paths = done.get_nowait()
+            except queue.Empty:
+                self.win.after(100, wait, done)
+                return
+            ask(paths)
+
+        def ask(paths):
+            # the tk dialog only when no portal answered, a cancel there leaves the path alone
+            if paths is None:
+                path = filedialog.askopenfilename(parent=self.win, filetypes=PICK_FILES[key])
+                log(f"browse kind=tk key={key} path={path}")
+                paths = [path] if path else []
+            if paths:
+                var.set(paths[0])
         return tk.Button(row, text="Browse...", command=pick, bg=INPUT, fg=FG, font=self.font, relief="flat",
                          activebackground=PICKED, activeforeground=FG, highlightthickness=1,
                          highlightbackground=BORDER, borderwidth=0)
@@ -1121,12 +1206,12 @@ class Chat:
         self.text.image_create("end", image=photo, align="bottom")
         self.text.tag_add(row[0], "end-2c")
         self.text.tag_add(tag, "end-2c")
-        self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
+        self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path, parent=window_id(self.tk)))
 
-    def open(self, path, portal=True):
+    def open(self, path, portal=True, parent=""):
         opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "open" if lib.MACOS else "xdg-open")
         if portal and opener == "xdg-open" and "://" not in path:
-            threading.Thread(target=self.hand_over, args=(path,), daemon=True).start()
+            threading.Thread(target=self.hand_over, args=(path, parent), daemon=True).start()
             return
         if opener == "startfile":
             os.startfile(path)
@@ -1139,22 +1224,22 @@ class Chat:
         token = t.get(*t.tag_prevrange("ref", f"{t.index(f'@{e.x},{e.y}')}+1c"))
         kind, *_, target = self.lookups.found.get(token) or (None, None)
         if kind in ("file", "def") and self.cfg["click_files"]:
-            threading.Thread(target=self.reveal, args=(target,), daemon=True).start()
+            threading.Thread(target=self.reveal, args=(target, window_id(self.tk)), daemon=True).start()
         elif kind == "commit" and self.cfg["click_commits"]:
             threading.Thread(target=self.browse, args=(target,), daemon=True).start()
 
-    def hand_over(self, path):
-        if self.portal("OpenFile", path):
+    def hand_over(self, path, parent):
+        if self.portal("OpenFile", path, parent):
             self.open(path, portal=False)
 
-    def portal(self, method, path):
+    def portal(self, method, path, parent=""):
         # the call as xdg-open makes it, the portal takes over once it hands back a request
         try:
             fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
             try:
                 proc = lib.spawn(["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
                                   "--object-path", "/org/freedesktop/portal/desktop", "--method",
-                                  f"org.freedesktop.portal.OpenURI.{method}", "--timeout", "5", "", str(fd), "{}"],
+                                  f"org.freedesktop.portal.OpenURI.{method}", "--timeout", "5", parent, str(fd), "{}"],
                                  10, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, pass_fds=(fd,))
                 why = proc.communicate(timeout=15)[1].strip()
                 code = proc.returncode
@@ -1165,9 +1250,10 @@ class Chat:
         log(f"open kind=portal method={method} path={path} code={code}" + (f" why={why}" if code else ""))
         return code
 
-    def reveal(self, path):
+    def reveal(self, path, parent=""):
         # the portal or the file manager selects the file, its folder opens when that fails
-        if not (lib.WINDOWS or lib.MACOS or "SWARM_OPEN" in os.environ) and self.portal("OpenDirectory", path) == 0:
+        portal = not (lib.WINDOWS or lib.MACOS or "SWARM_OPEN" in os.environ)
+        if portal and self.portal("OpenDirectory", path, parent) == 0:
             return
         if lib.WINDOWS:
             argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", EXPLORER_SELECT]
@@ -1194,7 +1280,7 @@ class Chat:
         log(f"open kind=file path={path} with={argv[0]} code={code}" + (f" err={err!r}" if err else ""))
         # 3 means explorer already shows the folder
         if code and not (lib.WINDOWS and code == 3):
-            self.open(str(path.parent))
+            self.open(str(path.parent), parent=parent)
 
     def browse(self, sha):
         # the github page once origin has the commit, otherwise the commit as text from the room dir

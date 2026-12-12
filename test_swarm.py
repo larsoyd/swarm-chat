@@ -740,7 +740,8 @@ class TestRealOpen(unittest.TestCase):
 PORTAL_BIN = next((p for p in ("/usr/lib/xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal") if os.path.exists(p)), "")
 
 FAKE_DESKTOP = """
-import sys
+import json, sys
+from pathlib import Path
 from gi.repository import Gio, GLib
 XML = '''<node>
 <interface name="org.freedesktop.FileManager1">
@@ -752,8 +753,26 @@ XML = '''<node>
 <arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/>
 <arg type="u" direction="out"/><arg type="a{sv}" direction="out"/></method>
 <method name="UpdateChoices"><arg type="o" direction="in"/><arg type="as" direction="in"/></method>
+</interface>
+<interface name="org.freedesktop.impl.portal.FileChooser">
+<method name="OpenFile"><arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="s" direction="in"/><arg type="a{sv}" direction="in"/>
+<arg type="u" direction="out"/><arg type="a{sv}" direction="out"/></method>
 </interface></node>'''
 def call(conn, sender, path, iface, method, args, invocation):
+    if iface.endswith("FileChooser"):
+        # the answer file holds the seconds the user takes and the uri they pick, or cancel
+        _, _, parent, title, opts = args.unpack()
+        with open(Path(sys.argv[1]).with_name("chooser.log"), "a") as f:
+            f.write(json.dumps({"parent": parent, "title": title, "filters": opts.get("filters"),
+                                "current": opts.get("current_filter")}) + "\\n")
+        delay, answer = Path(sys.argv[1]).with_name("answer").read_text().split()
+        result = (1, {}) if answer == "cancel" else (0, {"uris": GLib.Variant("as", [answer])})
+        reply = lambda: invocation.return_value(GLib.Variant("(ua{sv})", result))
+        return GLib.timeout_add_seconds(int(delay), reply) if int(delay) else reply()
+    if method == "ChooseApplication":
+        with open(Path(sys.argv[1]).with_name("parents.log"), "a") as f:
+            f.write(args.unpack()[2] + "\\n")
     with open(sys.argv[1], "a") as f:
         f.write(method + " " + " ".join(next(a for a in args.unpack() if isinstance(a, list))) + "\\n")
     if method != "ChooseApplication":
@@ -764,6 +783,7 @@ bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 node = Gio.DBusNodeInfo.new_for_xml(XML)
 bus.register_object("/org/freedesktop/FileManager1", node.interfaces[0], call)
 bus.register_object("/org/freedesktop/portal/desktop", node.interfaces[1], call)
+bus.register_object("/org/freedesktop/portal/desktop", node.interfaces[2], call)
 Gio.bus_own_name_on_connection(bus, sys.argv[2], 0, None, None)
 GLib.MainLoop().run()
 """
@@ -785,12 +805,15 @@ class TestPortal(unittest.TestCase):
             (self.root / "share" / d).symlink_to(f"/usr/share/{d}")
         # the portal offers OpenURI only with an app chooser backend, this one records that it was asked
         (self.root / "portals/fake.portal").write_text(
-            "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.fake\nInterfaces=org.freedesktop.impl.portal.AppChooser;\n")
+            "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.fake\n"
+            "Interfaces=org.freedesktop.impl.portal.AppChooser;org.freedesktop.impl.portal.FileChooser;\n")
         (self.root / "portals/portals.conf").write_text("[preferred]\ndefault=fake\n")
         (self.root / "run").chmod(0o700)
         self.opened = self.root / "opened.log"
         record = f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {self.opened}\n"
-        self.script("bin/record", record)
+        self.parents = self.root / "parents.log"
+        # the portal hands its parent_window to the app it launches
+        self.script("bin/record", record + f"printf '%s\\n' \"$PARENT_WINDOW_ID\" >> {self.parents}\n")
         self.script("bin/xdg-open", record.replace("$*", "xdg-open $*"))
         for app, tag in (("fake-open", ""), ("fake-two", "two ")):
             (self.root / f"data/applications/{app}.desktop").write_text(
@@ -943,6 +966,65 @@ class TestPortal(unittest.TestCase):
         for path in (picked, cancelled):
             self.assertIn(f"[chat] open kind=portal method=OpenFile path={path} code=0\n", self.log.getvalue())
         self.portal_alive()
+
+    def run_tk(self, script, *args):
+        # tk runs in its own process on a private display, the parent it names must be a real toplevel
+        with gui_display() as display, open(self.root / "tk.err", "w") as err:
+            r = subprocess.run([sys.executable, "-c", script, *map(str, args)], stdout=subprocess.PIPE, stderr=err,
+                               text=True, timeout=60, cwd=HERE, env=gui_env(str(self.root), display))
+        err = (self.root / "tk.err").read_text()
+        self.assertEqual(r.returncode, 0, err[-3000:])
+        got = json.loads(r.stdout.splitlines()[-1])
+        self.assertRegex(got["toplevel"], r"^x11:[0-9a-f]+$")
+        return got, err
+
+    def test_open_and_reveal_name_the_chat_window_to_the_portal(self):
+        self.bus(file_manager=False)
+        notes = self.folder / "notes.txt"
+        notes.write_text("hi\n")
+        got, err = self.run_tk(PORTAL_PARENT, self.png, notes, self.opened)
+        # three launched apps and the app chooser
+        self.assertEqual(got["parent"], got["toplevel"])
+        self.assertEqual(self.lines(self.parents), [got["toplevel"]] * 4, err[-2000:])
+        self.portal_alive()
+
+    def browse(self, answer, delay=0):
+        (self.root / "answer").write_text(f"{delay} {answer}")
+        return self.run_tk(PORTAL_BROWSE, self.root / "old.png")
+
+    def asked(self):
+        return [json.loads(line) for line in self.lines(self.root / "chooser.log")]
+
+    def test_browse_picks_the_avatar_in_the_portal_file_chooser(self):
+        self.bus()
+        # a pick long after the call returned still lands
+        picked = self.folder / "my pïc.png"
+        got, err = self.browse(picked.as_uri(), delay=30)
+        self.assertEqual(got["path"], str(picked))
+        self.assertEqual(got["tk"], [], "no tk dialog once the portal answers")
+        png, every = ["PNG images", [[0, "*.png"]]], ["All files", [[0, "*"]]]
+        self.assertEqual([{**a, "title": None} for a in self.asked()],
+                         [{"parent": got["toplevel"], "title": None, "filters": [png, every], "current": png}])
+        self.assertIn(f"[chat] browse kind=portal key=boss_clanker_image code=0 path={picked}\n", err)
+        self.portal_alive()
+
+    def test_browse_cancel_in_the_portal_keeps_the_path_and_opens_no_tk_dialog(self):
+        self.bus()
+        got, err = self.browse("cancel")
+        self.assertEqual((got["path"], got["tk"]), (str(self.root / "old.png"), []))
+        self.assertEqual(len(self.asked()), 1)
+        self.assertIn("[chat] browse kind=portal key=boss_clanker_image code=1 path=\n", err)
+        self.portal_alive()
+
+    def test_browse_without_a_portal_falls_back_to_the_tk_dialog(self):
+        self.bus(portal=False)
+        got, err = self.browse("cancel")
+        self.assertEqual(got["path"], "/from/tk.png")
+        self.assertEqual(got["tk"], [[["PNG images", "*.png"], ["All files", "*"]]])
+        self.assertEqual(self.asked(), [])
+        self.assertIn("[chat] browse kind=portal key=boss_clanker_image code=3 path= why=", err)
+        self.assertIn("ServiceUnknown", err)
+        self.assertIn("[chat] browse kind=tk key=boss_clanker_image path=/from/tk.png\n", err)
 
     def test_no_portal_falls_back_to_file_manager_then_xdg_open(self):
         self.bus(portal=False, file_manager=False)
@@ -1822,7 +1904,7 @@ print(json.dumps(out))
 
 
 BROWSE_DIALOG = """\
-import json, sys, tkinter as tk, types
+import json, sys, time, tkinter as tk, types
 from tkinter import filedialog
 import chat, settings
 root = tk.Tk()
@@ -1837,14 +1919,83 @@ dialog = chat.Options(fake)
 row = [w for w in dialog.frames["You"].winfo_children() if isinstance(w, tk.Frame)][
     list(settings.pages()["You"]).index("boss_clanker_image")]
 button = [w for w in row.winfo_children() if w.winfo_class() == "Button"][0]
-button.invoke()
+def press():
+    # without a portal the pick falls back to tk on a later tick
+    n, end = len(asked), time.monotonic() + 20
+    button.invoke()
+    while len(asked) == n and time.monotonic() < end:
+        root.update()
+        time.sleep(0.05)
+press()
 picked = dialog.vars["boss_clanker_image"].get()
-button.invoke()
+press()
 kept = dialog.vars["boss_clanker_image"].get()
 dialog.apply()
 print(json.dumps({"label": button.cget("text"), "picked": picked, "kept": kept,
                   "types": [list(t) for t in asked[0]["filetypes"]], "parent": str(asked[0]["parent"]) == str(dialog.win),
                   "saved": json.loads(settings.path().read_text())["boss_clanker_image"]}))
+"""
+
+
+PORTAL_PARENT = """\
+import json, subprocess, sys, time, tkinter as tk
+from pathlib import Path
+import chat
+# the window manager sees the window that carries the title, not tk's inner window
+TOPLEVEL = lambda title: "x11:%x" % int(subprocess.run(["xdotool", "search", "--name", f"^{title}$"],
+                                                       capture_output=True, text=True, timeout=10).stdout.split()[0])
+root = tk.Tk()
+root.title("swarm parent probe")
+root.update()
+window = chat.Chat.__new__(chat.Chat)
+window.tk = root
+png, notes, opened = map(Path, sys.argv[1:])
+parent = chat.window_id(root)
+# one at a time, each waits for the app it launches
+for n, go in enumerate((lambda: window.open(str(png), parent=parent), lambda: window.open(str(notes), parent=parent),
+                        lambda: window.reveal(png, parent)), 1):
+    go()
+    end = time.monotonic() + 15
+    while time.monotonic() < end and not (opened.exists() and len(opened.read_text().splitlines()) >= n):
+        time.sleep(0.1)
+time.sleep(0.5)
+print(json.dumps({"parent": parent, "toplevel": TOPLEVEL("swarm parent probe")}))
+"""
+
+
+PORTAL_BROWSE = """\
+import json, subprocess, sys, time, tkinter as tk, types
+from tkinter import filedialog
+import chat, settings
+# the window manager sees the window that carries the title, not tk's inner window
+TOPLEVEL = lambda title: "x11:%x" % int(subprocess.run(["xdotool", "search", "--name", f"^{title}$"],
+                                                       capture_output=True, text=True, timeout=10).stdout.split()[0])
+root = tk.Tk()
+asked = []
+def ask(**kw):
+    asked.append([list(t) for t in kw["filetypes"]])
+    return "/from/tk.png"
+filedialog.askopenfilename = ask
+logs, log = [], chat.log
+chat.log = lambda msg: logs.append(msg) or log(msg)
+fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(),
+                             emotes=types.SimpleNamespace(badge=lambda name: None), size=11)
+dialog = chat.Options(fake)
+dialog.vars["boss_clanker_image"].set(sys.argv[1])
+row = [w for w in dialog.frames["You"].winfo_children() if isinstance(w, tk.Frame)][
+    list(settings.pages()["You"]).index("boss_clanker_image")]
+button = [w for w in row.winfo_children() if w.winfo_class() == "Button"][0]
+button.invoke()
+end = time.monotonic() + 50
+while time.monotonic() < end and not (asked or any(m.startswith("browse kind=portal") for m in logs)):
+    root.update()
+    time.sleep(0.05)
+# the answer reaches tk on a later tick
+for _ in range(10):
+    root.update()
+    time.sleep(0.05)
+print(json.dumps({"path": dialog.vars["boss_clanker_image"].get(), "tk": asked,
+                  "toplevel": TOPLEVEL("swarm options")}))
 """
 
 
@@ -1854,8 +2005,10 @@ class TestBrowseOwnBadge(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         own = str(Path(root, "me.png"))
         with gui_display() as display:
-            r = subprocess.run([sys.executable, "-c", BROWSE_DIALOG, own], capture_output=True, text=True, timeout=30,
-                               cwd=HERE, env=gui_env(root, display))
+            # no session bus, so no portal answers
+            env = gui_env(root, display) | {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={root}/no-bus"}
+            r = subprocess.run([sys.executable, "-c", BROWSE_DIALOG, own], capture_output=True, text=True, timeout=60,
+                               cwd=HERE, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout.splitlines()[-1])
         self.assertEqual(got["label"], "Browse...")

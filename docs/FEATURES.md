@@ -53,7 +53,9 @@ and type. A word longer than the cap is split hard. Nothing is lost, and an imag
 - THE_BOSS picks their own badges on the options page "You": `boss_badge` is any Twitch job badge or none,
   `boss_clanker` is any clanker variant (including the crowned `boss`) or none, the default.
   `boss_clanker_image` points at your own PNG to wear instead. A missing or unreadable file logs a `[badge]` line
-  and the chosen variant stays.
+  and the chosen variant stays. Its Browse button asks the desktop portal's FileChooser on Linux, shown over the
+  options window with PNG images as the first filter. A cancel there leaves the path as it was. Without a portal
+  answer (no portal, or no PyGObject for `/usr/bin/python3`) the Tk file dialog opens instead.
 - Twitch badge images share the emote cache.
 
 ## Emotes
@@ -128,7 +130,9 @@ the background thread continues with the next lookup.
 - Clicking a file name or definition selects its file in the file manager (`click_files`). On Linux this is the
   desktop portal's OpenURI.OpenDirectory, which shows the file in the file manager. When that call fails it
   falls back to the FileManager1 D-Bus call through `gdbus`, then to opening the folder. Local files and folders
-  open through OpenURI.OpenFile, links still go to `xdg-open`. On Windows a short PowerShell script opens an
+  open through OpenURI.OpenFile, links still go to `xdg-open`. Portal calls name the chat window as their parent
+  (`x11:` and its toplevel id), which the portal hands to the app chooser and to the app it starts. FileManager1
+  gets no window and no activation token from the portal. On Windows a short PowerShell script opens an
   Explorer window on the folder, or reuses one already there, and selects the file once the window lists it. A
   missing file opens the folder instead, and a selection that does not hold within 8 seconds leaves the folder open.
   On macOS, `open -R` selects the file in Finder.
