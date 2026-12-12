@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import array
 import bisect
 import gc
 import importlib.util
@@ -9,10 +10,13 @@ import os
 import queue
 import random
 import re
+import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import weakref
 import tkinter as tk
 import tkinter.font as tkfont
@@ -38,6 +42,7 @@ PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#f
            "#dea821", "#df7020", "#5f9ea0", "#6fb8ff", "#ff69b4", "#c493f0", "#00ff7f"]
 FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
 INPUT_LINES = 4
+PORTAL_WAIT = 60
 FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Helvetica Neue" if lib.MACOS else "Liberation Sans", 11
 MONO = "Consolas" if lib.WINDOWS else "Menlo" if lib.MACOS else "Liberation Mono"
 CODE, LINK, HOT = "#b0cce9", "#7f8ca3", "#2c3442"
@@ -117,6 +122,139 @@ def draw_gear(canvas, px, colour):
 
 def log(msg):
     print(f"[chat] {msg}", file=sys.stderr, flush=True)
+
+
+class Bus:
+    # just enough d-bus to hand the portal a file descriptor and stay connected for its answer
+    def __init__(self, deadline):
+        self.deadline, self.serial, self.data = deadline, 0, b""
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.left())
+        self.sock.connect(bus_address())
+        self.sock.sendall(b"\0AUTH EXTERNAL " + str(os.getuid()).encode().hex().encode() + b"\r\n")
+        for want, then in ((b"OK", b"NEGOTIATE_UNIX_FD\r\n"), (b"AGREE_UNIX_FD", b"BEGIN\r\n")):
+            line = self.sock.recv(512)
+            if not line.startswith(want):
+                raise ConnectionError(f"bus said {line.strip().decode(errors='replace')}")
+            self.sock.sendall(then)
+        self.call("Hello")
+
+    def left(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        return left
+
+    def send(self, dest, path, iface, member, sig="", body=b"", fds=()):
+        self.serial += 1
+        head = bytearray()
+        for code, kind, value in ((1, "o", path), (2, "s", iface), (3, "s", member), (6, "s", dest), (8, "g", sig),
+                                  (9, "u", len(fds))):
+            if value:
+                head += bytes(-len(head) % 8) + bytes([code, 1]) + kind.encode() + b"\0"
+                put(head, kind, value)
+        head = struct.pack("<cBBBIII", b"l", 1, 0, 1, len(body), self.serial, len(head)) + head
+        rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))] if fds else []
+        self.sock.sendmsg([head + bytes(-len(head) % 8) + body], rights)
+        return self.serial
+
+    def call(self, member):
+        serial = self.send("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", member)
+        while True:
+            kind, fields, _, _ = self.read()
+            if fields.get(5) == serial:
+                if kind == 3:
+                    raise ConnectionError(fields.get(4))
+                return
+
+    def read(self):
+        # the next whole message as its type, header fields, body and byte order
+        while True:
+            if len(self.data) >= 16:
+                order = "<" if self.data[:1] == b"l" else ">"
+                size, _, end = struct.unpack_from(order + "III", self.data, 4)
+                start = 16 + end + -(16 + end) % 8
+                if len(self.data) >= start + size:
+                    msg, self.data = self.data[:start + size], self.data[start + size:]
+                    return msg[1], header(msg, 16 + end, order), msg[start:], order
+            self.sock.settimeout(self.left())
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("bus closed")
+            self.data += chunk
+
+
+def bus_address():
+    # the first unix path or abstract socket in the session bus address
+    address = os.environ.get("DBUS_SESSION_BUS_ADDRESS") or f"unix:path={os.environ.get('XDG_RUNTIME_DIR')}/bus"
+    for entry in address.split(";"):
+        kind, _, rest = entry.partition(":")
+        keys = dict(pair.partition("=")[::2] for pair in rest.split(","))
+        if kind == "unix" and "path" in keys:
+            return urllib.parse.unquote(keys["path"])
+        if kind == "unix" and "abstract" in keys:
+            return "\0" + urllib.parse.unquote(keys["abstract"])
+    raise ConnectionError(f"no unix socket in {address}")
+
+
+def put(buf, kind, value):
+    if kind in "so":
+        raw = value.encode()
+        buf += bytes(-len(buf) % 4) + struct.pack("<I", len(raw)) + raw + b"\0"
+    elif kind == "g":
+        buf += bytes([len(value)]) + value.encode() + b"\0"
+    else:
+        buf += bytes(-len(buf) % 4) + struct.pack("<I", value)
+    return buf
+
+
+def text(msg, pos, order):
+    pos += -pos % 4
+    (size,) = struct.unpack_from(order + "I", msg, pos)
+    return msg[pos + 4:pos + 4 + size].decode(), pos + 5 + size
+
+
+def header(msg, end, order):
+    fields, pos = {}, 16
+    while pos < end:
+        pos += -pos % 8
+        code, kind, pos = msg[pos], chr(msg[pos + 2]), pos + 3 + msg[pos + 1]
+        if kind in "so":
+            fields[code], pos = text(msg, pos, order)
+        elif kind == "g":
+            fields[code], pos = msg[pos + 1:pos + 1 + msg[pos]].decode(), pos + 2 + msg[pos]
+        else:
+            pos += -pos % 4
+            fields[code], pos = struct.unpack_from(order + "I", msg, pos)[0], pos + 4
+    return fields
+
+
+def ask_portal(method, path, wait):
+    # asks OpenURI to open or show a local path, returns its response code or None and why there was none
+    fd, bus = None, None
+    try:
+        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        bus = Bus(time.monotonic() + wait)
+        # no parent window, fd index 0 and empty options
+        body = put(put(put(bytearray(), "s", ""), "h", 0), "u", 0)
+        serial = bus.send("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                          "org.freedesktop.portal.OpenURI", method, "sha{sv}", body, [fd])
+        while True:
+            kind, fields, body, order = bus.read()
+            if kind == 3 and fields.get(5) == serial:
+                return None, fields.get(4)
+            # the portal sends Response only to the connection that asked
+            if kind == 4 and fields.get(3) == "Response":
+                return struct.unpack_from(order + "I", body)[0], ""
+    except TimeoutError:
+        return None, f"no response in {wait}s"
+    except (OSError, ValueError, struct.error, IndexError) as e:
+        return None, f"{type(e).__name__}: {e}"
+    finally:
+        if bus:
+            bus.sock.close()
+        if fd is not None:
+            os.close(fd)
 
 
 def freed(ref):
@@ -1098,8 +1236,11 @@ class Chat:
         self.text.tag_add(tag, "end-2c")
         self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
 
-    def open(self, path):
+    def open(self, path, portal=True):
         opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "open" if lib.MACOS else "xdg-open")
+        if portal and opener == "xdg-open" and "://" not in path:
+            threading.Thread(target=self.hand_over, args=(path,), daemon=True).start()
+            return
         if opener == "startfile":
             os.startfile(path)
         else:
@@ -1115,8 +1256,22 @@ class Chat:
         elif kind == "commit" and self.cfg["click_commits"]:
             threading.Thread(target=self.browse, args=(target,), daemon=True).start()
 
+    def hand_over(self, path):
+        if self.portal("OpenFile", path) != 0:
+            self.open(path, portal=False)
+
+    def portal(self, method, path):
+        start = time.monotonic()
+        code, why = ask_portal(method, path, PORTAL_WAIT)
+        took = f"took={time.monotonic() - start:.2f}s"
+        log(f"portal method={method} path={path} response={code} {took}" if code is not None
+            else f"portal method={method} path={path} response=none why={why} {took}")
+        return code
+
     def reveal(self, path):
-        # the file manager selects the file, its folder opens when that fails
+        # the portal or the file manager selects the file, its folder opens when that fails
+        if not (lib.WINDOWS or lib.MACOS or "SWARM_OPEN" in os.environ) and self.portal("OpenDirectory", path) == 0:
+            return
         if lib.WINDOWS:
             argv = ["explorer", f"/select,{path}"]
         elif lib.MACOS:
