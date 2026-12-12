@@ -3,6 +3,8 @@ import logging
 import os
 from pathlib import Path
 
+import emotes
+
 # key: (default, options page, label), the options dialog is built from this table
 SPEC = {
     "image_hover": (True, "Images", "Show a full size preview when hovering a picture"),
@@ -26,11 +28,16 @@ SPEC = {
     "chat_delay": (True, "Chat", "Agent lines appear after a short typing delay"),
     "chat_delay_min_ms": (300, "Chat", "Shortest typing delay in ms"),
     "chat_delay_max_ms": (2000, "Chat", "Longest typing delay in ms"),
+    "boss_badge": ("broadcaster", "You", "Your Twitch badge"),
+    "boss_clanker": ("none", "You", "Your clanker badge after it"),
+    "boss_clanker_image": ("", "You", "Your own PNG as the clanker badge, empty for none"),
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every": (1, 20), "temperature": (0.0, 1.0),
           "max_subagents": (1, 8), "bare_names": (0, 20), "chat_delay_min_ms": (0, 5000),
           "chat_delay_max_ms": (0, 10000)}
+# key: allowed values, the options dialog shows these as a dropdown
+CHOICES = {"boss_badge": ["none", *emotes.BADGES], "boss_clanker": ["none", *emotes.CLANKERS]}
 log = logging.getLogger("swarm.cfg")
 
 
@@ -61,7 +68,7 @@ def valid(key, value):
     kind = type(DEFAULTS[key])
     if kind is float and type(value) is int:
         value = float(value)
-    if type(value) is not kind:
+    if type(value) is not kind or value not in CHOICES.get(key, (value,)):
         return DEFAULTS[key]
     lo, hi = LIMITS.get(key, (value, value))
     return min(max(value, lo), hi) if kind is not bool else value

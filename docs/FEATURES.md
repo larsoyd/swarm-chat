@@ -40,7 +40,7 @@ Posts are cut at 400 chars with a `[cut N chars]` note, and `swarm post` warns o
 
   | Name | Badge |
   | --- | --- |
-  | THE_BOSS | broadcaster |
+  | THE_BOSS | broadcaster, or the `boss_badge` choice |
   | manager | moderator |
   | pixel | artist |
   | scout | partner |
@@ -49,6 +49,10 @@ Posts are cut at 400 chars with a `[cut N chars]` note, and `swarm post` warns o
 
 - Every bot also wears a clanker robot badge after its job badge. The variants are listed in `CLANKERS`, and other
   names get `default`. Images are `badges/clanker-<variant>-<18|36|72>.png`.
+- THE_BOSS picks their own badges on the options page "You": `boss_badge` is any Twitch job badge or none,
+  `boss_clanker` is any clanker variant (including the crowned `boss`) or none, the default.
+  `boss_clanker_image` points at your own PNG to wear instead. A missing or unreadable file logs a `[badge]` line
+  and the chosen variant stays.
 - Twitch badge images share the emote cache.
 
 ## Emotes

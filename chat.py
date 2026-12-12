@@ -16,7 +16,7 @@ import time
 import weakref
 import tkinter as tk
 import tkinter.font as tkfont
-from tkinter import ttk
+from tkinter import filedialog, ttk
 from pathlib import Path
 
 HERE = str(Path(__file__).resolve().parent)
@@ -85,6 +85,12 @@ def icons():
     from PIL import Image, ImageTk
     with Image.open(emotes.BADGE_DIR / "clanker-default-72.png") as im:
         return [ImageTk.PhotoImage(im.convert("RGBA").resize((px, px), Image.LANCZOS)) for px in (32, 16)]
+
+
+# options whose values are badges, mapped to the badge each value wears
+BADGE_CHOICES = {"boss_badge": "{}", "boss_clanker": "clanker-{}"}
+# text options that hold a file path get a browse button with these file types
+PICK_FILES = {"boss_clanker_image": [("PNG images", "*.png"), ("All files", "*")]}
 
 
 def at_hits(query, recent):
@@ -472,12 +478,46 @@ class Options:
             row.pack(anchor="w", fill="x", pady=2)
             look = {"textvariable": var, "bg": INPUT, "fg": FG, "insertbackground": FG, "font": self.font,
                     "relief": "flat", "highlightthickness": 1, "highlightbackground": BORDER, "highlightcolor": ACCENT}
-            if kind is str:
+            if key in settings.CHOICES:
+                self.choice(row, key, var).pack(side="right", padx=(8, 0))
+            elif kind is str:
+                if key in PICK_FILES:
+                    self.browse(row, key, var).pack(side="right", padx=(4, 0))
                 tk.Entry(row, width=24, **look).pack(side="right", padx=(8, 0))
             else:
                 tk.Spinbox(row, width=8, buttonbackground=INPUT, **spin(key), **look).pack(side="right", padx=(8, 0))
             tk.Label(row, text=label, bg=WINDOW, fg=FG, font=self.font).pack(side="left")
         return f
+
+    def choice(self, row, key, var):
+        box = tk.OptionMenu(row, var, *settings.CHOICES[key])
+        box.configure(bg=INPUT, fg=FG, font=self.font, relief="flat", highlightthickness=1, highlightbackground=BORDER,
+                      highlightcolor=ACCENT, activebackground=PICKED, activeforeground=FG, borderwidth=0, width=12)
+        box["menu"].configure(bg=INPUT, fg=FG, font=self.font, activebackground=PICKED, activeforeground=FG,
+                              relief="flat", borderwidth=0)
+        if key in BADGE_CHOICES:
+            self.pictures(box, key, var)
+        return box
+
+    def browse(self, row, key, var):
+        def pick():
+            path = filedialog.askopenfilename(parent=self.win, filetypes=PICK_FILES[key])
+            if path:
+                var.set(path)
+        return tk.Button(row, text="Browse...", command=pick, bg=INPUT, fg=FG, font=self.font, relief="flat",
+                         activebackground=PICKED, activeforeground=FG, highlightthickness=1,
+                         highlightbackground=BORDER, borderwidth=0)
+
+    def pictures(self, box, key, var):
+        # badge choices show the badge they pick, none and failed badges show only their name
+        photos = {v: self.chat.emotes.badge(BADGE_CHOICES[key].format(v)) for v in settings.CHOICES[key] if v != "none"}
+        # a badge wide spacer keeps the labels of rows without one in line
+        box.blank = tk.PhotoImage(width=round(18 * self.chat.size / BASE_PT), height=1)
+        for i, v in enumerate(settings.CHOICES[key]):
+            box["menu"].entryconfigure(i, image=photos.get(v) or box.blank, compound="left")
+        show = lambda *_: box.configure(image=photos.get(var.get()) or "", compound="left")
+        var.trace_add("write", show)
+        show()
 
     def show(self, page):
         for f in self.frames.values():
@@ -772,7 +812,7 @@ class Chat:
 
     def agent_row(self, name, tags, z):
         # the badges like in chat, or a dot in the agent's colour when none loaded
-        photos = [ph for ph in map(self.emotes.badge, emotes.badges_for(name)) if ph]
+        photos = [ph for ph in map(self.emotes.badge, emotes.badges_for(name, self.cfg)) if ph]
         for photo in photos:
             self.pop.image_create("end", image=photo, align="center", padx=round(2 * z))
         if not photos:
@@ -1013,7 +1053,7 @@ class Chat:
 
     def badges(self, who, row):
         gap = round(3 * self.size / BASE_PT)
-        for name in emotes.badges_for(who):
+        for name in emotes.badges_for(who, self.cfg):
             photo = self.emotes.badge(name)
             if photo:
                 self.text.image_create("end", image=photo, align=INLINE, padx=gap)
