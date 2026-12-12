@@ -964,6 +964,33 @@ class TestHover(unittest.TestCase):
         self.assertEqual(self.h.syntax("class Chat:"), [("class", "kw"), (" ", None), ("Chat", "name"), (":", None)])
         self.assertEqual(self.h.syntax("x2 = ifdef"), [("x2 = ifdef", None)], "words inside names stay plain")
 
+    def test_shell_chip_tokens(self):
+        sh = self.h.shell
+        self.assertEqual(sh('codex exec -s workspace-write -o W.md -- "brief"'),
+                         [("codex", "cmd"), (" exec ", None), ("-s", "flag"), (" workspace-write ", None),
+                          ("-o", "flag"), (" ", None), ("W.md", "path"), (" ", None), ("--", "flag"), (" ", None),
+                          ('"brief"', "str")])
+        self.assertEqual(sh('swarm post --room r --as x "hi there"'),
+                         [("swarm", "cmd"), (" post ", None), ("--room", "flag"), (" r ", None), ("--as", "flag"),
+                          (" x ", None), ('"hi there"', "str")])
+        self.assertEqual(sh("git show --stat HEAD~1"),
+                         [("git", "cmd"), (" show ", None), ("--stat", "flag"), (" HEAD~1", None)])
+        self.assertEqual(sh("python3 test_swarm.py"), [("python3", "cmd"), (" ", None), ("test_swarm.py", "path")])
+
+    def test_shell_chip_values_numbers_and_pipes(self):
+        self.assertEqual(self.h.shell("timeout 900 rg --max=12 --glob='*.py' -n foo src/ | head -n 5"),
+                         [("timeout", "cmd"), (" ", None), ("900", "num"), (" rg ", None), ("--max", "flag"),
+                          ("=", None), ("12", "val"), (" ", None), ("--glob", "flag"), ("=", None), ("'*.py'", "str"),
+                          (" ", None), ("-n", "flag"), (" foo ", None), ("src/", "path"), (" | ", None),
+                          ("head", "cmd"), (" ", None), ("-n", "flag"), (" ", None), ("5", "num")])
+        self.assertEqual(self.h.shell("make PREFIX=/usr"),
+                         [("make", "cmd"), (" PREFIX=", None), ("/usr", "val")])
+
+    def test_shell_chip_leaves_refs_and_code_alone(self):
+        for chip in ("tokenize", "src/lex.py:20", "chat.py", "abc1234f", "x = foo(1)", "def f(x):", "a == b",
+                     " leading space"):
+            self.assertIsNone(self.h.shell(chip), chip)
+
     def test_stat_bars(self):
         self.assertEqual(self.h.stat(" src/lex.py | 31 +++++---"),
                          [(" src/lex.py | 31 ", None), ("+++++", "add"), ("---", "del")])
@@ -2253,6 +2280,31 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: self.wlog().count("hover kind=code ref=src/lex.py:20") == 2, 5, "hover again")
         subprocess.run(["xdotool", "click", "4"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
         wait_for(lambda: "[chat] hover hidden why=scroll" in self.wlog(), 5, "hidden on scroll")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_command_chips_coloured(self):
+        import chat
+        self.start()
+        self.post("ada", 'run `swarm post --room r --as x "hi"`')
+        self.post("bix", "then `git show --stat HEAD~1`")
+        self.post("cog", "see `tokenize` and `src/lex.py`")
+        wait_for(lambda: "shown cog:" in self.wlog(), 10, "rows")
+        time.sleep(0.5)
+        im = self.shot(str(Path(SHOT).with_name("swarm-command-chips.png")))
+        px, bands = im.load(), self.bands(im)
+        rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertTrue(all(min(rgb(c)) > 170 for c in chat.CHIP_FG.values()), "chip colours count as light text")
+        # counted right of the badge, its teal edge can match a chip colour
+        count = lambda b, kind: sum(px[x, y] == rgb(chat.CHIP_FG.get(kind, chat.CODE)) for x in range(100, 700)
+                                    for y in range(b[0], b[1]))
+        self.assertGreater(count(bands[0], "plain"), 5, "plain chip words in the code colour")
+        self.assertEqual({px[x, bands[0][0] + 1] for x in range(150, 700)}, {px[5, bands[0][0] + 1]},
+                         "no block behind a command chip")
+        for b in bands[:2]:
+            self.assertGreater(count(b, "flag"), 5, f"flag colour in row {b}")
+            self.assertGreater(count(b, "cmd"), 5, f"command colour in row {b}")
+        self.assertGreater(count(bands[0], "str"), 5, "quoted string colour")
+        self.assertEqual([count(bands[2], k) for k in ("cmd", "flag", "path")], [0, 0, 0], "ident and file ref plain")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_code_chip_sits_inside_the_text_line(self):

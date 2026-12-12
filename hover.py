@@ -12,6 +12,8 @@ HASH = r"(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}"
 BARE = re.compile(rf"(?<![\w/.:-])(?:({FILE}){LINES}|({HASH}))(?![\w/-])")
 PATH = re.compile(rf"({FILE}|(?:[\w.-]+/)+[\w.-]+){LINES}")
 IDENT = re.compile(r"(?:\w+\.)*([A-Za-z_]\w*)(?:\(\))?")
+QUOTED = r"\"(?:\\.|[^\"\\])*\"?|'[^']*'?"
+WORD = re.compile(rf"(?:{QUOTED}|[^\s\"'])+|\s+")
 ROWS, WIDE, STAT = 12, 120, 16
 KEYWORDS = ("and as assert async await break case catch class const continue def del elif else enum except export "
             "extends false False finally fn for from func function if impl import in is lambda let match mut None "
@@ -85,6 +87,44 @@ def syntax(line):
     if last < len(line):
         out.append((line[last:], None))
     return out
+
+
+def shell(code):
+    # a chip that reads as a command line, as (piece, kind), None for a single word, a ref or other code
+    words = WORD.findall(code)
+    bare = re.sub(QUOTED, "", code)
+    if (len(words) < 3 or not re.fullmatch(r"[\w.~/+-]+", words[0]) or re.search(r"[(){}]", bare)
+            or any(w in ("=", "==", "!=", "+=") for w in words)):
+        return None
+    out, first = [], True
+    for w in words:
+        if w.isspace() or w in ("|", "||", "&&", ";"):
+            out.append((w, None))
+            first = first or not w.isspace()
+        else:
+            out += [(w, "cmd")] if first else argument(w)
+            first = False
+    merged = [out[0]]
+    for piece, kind in out[1:]:
+        if kind is None and merged[-1][1] is None:
+            merged[-1] = (merged[-1][0] + piece, None)
+        else:
+            merged.append((piece, kind))
+    return merged
+
+
+def argument(word):
+    if word[0] in "\"'":
+        return [(word, "str")]
+    key, eq, value = word.partition("=")
+    flag = re.fullmatch(r"--?[A-Za-z][\w-]*", key)
+    if eq and value and (flag or re.fullmatch(r"\w+", key)):
+        return [(key, "flag" if flag else None), ("=", None), (value, "str" if value[0] in "\"'" else "val")]
+    if flag or word == "--":
+        return [(word, "flag")]
+    if re.fullmatch(r"\d+(?:\.\d+)?", word):
+        return [(word, "num")]
+    return [(word, "path" if "/" in word or re.fullmatch(FILE, word) else None)]
 
 
 def stat(line):

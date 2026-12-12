@@ -39,6 +39,9 @@ HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
 # muted code colours for the dark theme, diffstat bars like git
 SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26a", "name": "#7fb4e0",
              "add": "#3fb950", "del": "#f85149"}
+# the same hues lifted for chips on the chat rows, every channel stays light
+CHIP_FG = {"cmd": "#f0dcae", "flag": "#d6b8ec", "str": "#bcd9ac", "num": "#f0b0b0", "path": "#b4e4e4",
+           "val": "#ecc3ac"}
 SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})")
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
@@ -506,6 +509,8 @@ class Chat:
         self.text.tag_configure("time", foreground=DIM)
         self.text.tag_configure("note", foreground=DIM)
         self.text.tag_configure("code", foreground=CODE, font=self.small_mono)
+        for kind, colour in CHIP_FG.items():
+            self.text.tag_configure("sh:" + kind, foreground=colour)
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
         self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
@@ -730,6 +735,8 @@ class Chat:
                                         lmargin1=pad, lmargin2=pad, rmargin=pad, spacing1=gap, spacing3=gap)
         # row tags would paint over code spans and the selection
         self.text.tag_raise("code")
+        for kind in CHIP_FG:
+            self.text.tag_raise("sh:" + kind)
         self.text.tag_raise("sel")
 
     def zoom(self, step):
@@ -912,7 +919,8 @@ class Chat:
         refs = hover.candidates(part) if self.lookups and self.cfg["code_hover"] else []
         if refs:
             self.lookups.request(part, refs)
-        return [(part, ("code",) + (("ref",) if refs else ()))]
+        tags = ("code",) + (("ref",) if refs else ())
+        return [(piece, tags + (("sh:" + kind,) if kind else ())) for piece, kind in hover.shell(part) or [(part, None)]]
 
     def linked(self, token):
         ranges = self.text.tag_ranges("ref")
@@ -1003,6 +1011,8 @@ class Chat:
         # the hover text gets the chat's tags for code chips and names
         t = self.hover.text
         t.tag_configure("code", foreground=CODE, font=self.small_mono)
+        for kind, colour in CHIP_FG.items():
+            t.tag_configure("sh:" + kind, foreground=colour)
         for _, tags in row:
             for name in (n[2:] for n in tags if n.startswith("n:")):
                 if name in self.colours:
