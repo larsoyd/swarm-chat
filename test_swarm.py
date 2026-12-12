@@ -3900,19 +3900,20 @@ class TestWindow(unittest.TestCase):
         big = Path(self.root, "big.png")
         Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
         self.start()
-        self.resize(600, 500, 200, 100)
+        self.resize(600, 700, 200, 30)
         swarmlib.post("g", "pixel", "the new look", image=str(big))
         wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
         time.sleep(0.5)
         im = self.shot(f"{self.root}/pre.png")
         px = im.load()
         pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
-        self.move((min(p[0] for p in pink) + max(p[0] for p in pink)) // 2, min(p[1] for p in pink) + 20)
+        x, y = (min(p[0] for p in pink) + max(p[0] for p in pink)) // 2, min(p[1] for p in pink) + 20
+        self.move(x, y)
         wait_for(lambda: f"[chat] hover kind=image path={big} size=" in self.wlog(), 5, "image hover")
         line = [l for l in self.wlog().splitlines() if "hover kind=image" in l][-1]
         self.assertIn("size=800x533 box=802x535+", line, "full size, not cut to the window")
         box = line.split(" box=")[1]
-        self.assertEqual(box, f"802x535+{200 + (600 - 802) // 2}+{100 + (500 - 535) // 2}", "centred on the window")
+        self.assertEqual(box, f"802x535+{200 + (600 - 802) // 2}+{y + 16}", "centred on the window, below the pointer")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_mention_hover_and_late_mention_colour(self):
@@ -4210,6 +4211,35 @@ class TestWindow(unittest.TestCase):
             self.assertEqual(seen.read_text().splitlines()[-1], "visible=0", f"hover gone when the opener starts {row}")
             self.assertEqual(self.wlog().count("[chat] hover hidden why=click"), n)
             self.move(1000, 760)
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_hover_never_covers_the_pointer_in_a_short_window(self):
+        repo = Path(self.root, "repo")
+        repo.mkdir()
+        code_repo(repo)
+        (repo / "src" / "tall.py").write_text("".join(f"t{i} = '{'t' * 150}'\n" for i in range(30)))
+        subprocess.run(["git", "-C", str(repo), "add", "src/tall.py"], check=True, timeout=10)
+        self.start(cwd=repo)
+        self.resize(600, 260, 0, 250)
+        self.post("ada", "filler one")
+        self.post("bix", "filler two")
+        self.post("cog", "see `src/tall.py:15`")
+        wait_for(lambda: "shown cog:" in self.wlog() and "[chat] lookup ref=src/tall.py:15" in self.wlog(), 10, "ref row")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/short.png")
+        x, y = self.last_light(im, self.bands(im)[-1])
+        self.assertTrue(250 + 60 < y < 250 + 200, f"ref at mid height {x},{y}")
+        self.move(x, y)
+        wait_for(lambda: "[chat] hover kind=code ref=src/tall.py:15" in self.wlog(), 5, "code hover")
+        time.sleep(1)
+        tail = self.wlog().split("[chat] hover kind=code ref=src/tall.py:15", 1)[1]
+        box = tail.splitlines()[0].split(" box=")[1]
+        size, bx, by = box.split("+")
+        bw, bh = map(int, size.split("x"))
+        bx, by = int(bx), int(by)
+        self.assertFalse(bx <= x < bx + bw and by <= y < by + bh, f"hover {box} covers the pointer {x},{y}")
+        self.assertNotIn("hover hidden", tail, "no hide and show churn")
+        self.assertNotIn("hover kind=", tail, "no hide and show churn")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_image_click_hides_the_hover_before_the_viewer_runs(self):

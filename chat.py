@@ -440,10 +440,14 @@ class Hover:
         # kept inside the chat window, so it never spills onto the next monitor
         win = self.chat.tk
         wx, wy, ww, wh = win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height()
-        x, y, _, _ = hover.place(self.at[0] - wx, self.at[1] - wy, min(w, ww), min(h, wh), ww, wh)
+        px, py = self.at
+        x, y, _, _ = hover.place(px - wx, py - wy, min(w, ww), min(h, wh), ww, wh)
         # larger than the window it is centred on it instead, still on screen
         x = wx + x if w <= ww else max(0, min(wx + (ww - w) // 2, sw - w))
         y = wy + y if h <= wh else max(0, min(wy + (wh - h) // 2, sh - h))
+        # under the pointer it would take the leave and hide, so it goes by the screen as before
+        if x <= px < x + w and y <= py < y + h:
+            x, y, w, h = hover.place(px, py, w, h, sw, sh)
         self.top.geometry(f"{w}x{h}+{x}+{y}")
         self.top.update_idletasks()
         return f"{w}x{h}+{x}+{y}"
