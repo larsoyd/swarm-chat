@@ -1524,6 +1524,8 @@ class TestHover(unittest.TestCase):
                                                              ("def5678", ("commit", "def5678"))])
         self.assertEqual(self.bare("abc1234..def5678"), [("abc1234", ("commit", "abc1234")),
                                                         ("def5678", ("commit", "def5678"))])
+        self.assertEqual(self.bare("abc1234...def5678"), [("abc1234", ("commit", "abc1234")),
+                                                         ("def5678", ("commit", "def5678"))])
 
     def test_bare_refs_keep_dotted_file_names_beside_ranges(self):
         self.assertEqual(self.bare("setup.py a.b.json ../x.py notes.md:12"),
