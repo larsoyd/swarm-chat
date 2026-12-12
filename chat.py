@@ -130,21 +130,30 @@ def window_id(win):
     # unless a wm reparents, tk names its inner window, the toplevel is its x11 parent
     if win.tk.call("tk", "windowingsystem") != "x11":
         return ""
-    x = ctypes.CDLL("libX11.so.6")
-    x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
-    x.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, *[ctypes.c_void_p] * 4]
-    x.XFree.argtypes = x.XCloseDisplay.argtypes = [ctypes.c_void_p]
-    dpy = x.XOpenDisplay(win.winfo_screen().encode())
-    up, kids, n = ctypes.c_ulong(), ctypes.c_void_p(), ctypes.c_uint()
-    x.XQueryTree(dpy, win.winfo_id(), ctypes.byref(ctypes.c_ulong()), ctypes.byref(up), ctypes.byref(kids),
-                 ctypes.byref(n))
-    x.XFree(kids)
-    x.XCloseDisplay(dpy)
-    return f"x11:{up.value:x}"
+    try:
+        x = ctypes.CDLL("libX11.so.6")
+        x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
+        x.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, *[ctypes.c_void_p] * 4]
+        x.XFree.argtypes = x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        dpy = x.XOpenDisplay(win.winfo_screen().encode())
+        if not dpy:
+            return ""
+        up, kids, n = ctypes.c_ulong(), ctypes.c_void_p(), ctypes.c_uint()
+        try:
+            ok = x.XQueryTree(dpy, win.winfo_id(), ctypes.byref(ctypes.c_ulong()), ctypes.byref(up),
+                              ctypes.byref(kids), ctypes.byref(n))
+            if kids:
+                x.XFree(kids)
+        finally:
+            x.XCloseDisplay(dpy)
+    except Exception as e:
+        log(f"window id failed err={e!r}")
+        return ""
+    return f"x11:{up.value:x}" if ok and up.value else ""
 
 
 def pick_file(key, parent):
-    # the picked paths, empty on cancel, None when no portal answered
+    # the picked paths, empty on cancel, None when the tk dialog has to ask instead
     try:
         proc = lib.spawn(["/usr/bin/python3", "-I", "-c", PICK_HELPER, parent, settings.SPEC[key][2],
                           json.dumps(PICK_FILES[key])], PICK_SECS, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -156,7 +165,7 @@ def pick_file(key, parent):
     paths = [urllib.parse.unquote(urllib.parse.urlsplit(u).path) for u in json.loads(out or "[]")]
     why = f" why={' '.join(err.split())[-200:]!r}" if code not in (0, 1) else ""
     log(f"browse kind=portal key={key} code={code} path={paths[0] if paths else ''}{why}")
-    return None if code == 3 or isinstance(code, str) else paths
+    return paths if code in (0, 1) else None
 
 
 def at_hits(query, recent):

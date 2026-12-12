@@ -761,13 +761,13 @@ XML = '''<node>
 </interface></node>'''
 def call(conn, sender, path, iface, method, args, invocation):
     if iface.endswith("FileChooser"):
-        # the answer file holds the seconds the user takes and the uri they pick, or cancel
+        # the answer file holds the seconds the user takes and the uri they pick, cancel or other
         _, _, parent, title, opts = args.unpack()
         with open(Path(sys.argv[1]).with_name("chooser.log"), "a") as f:
             f.write(json.dumps({"parent": parent, "title": title, "filters": opts.get("filters"),
                                 "current": opts.get("current_filter")}) + "\\n")
         delay, answer = Path(sys.argv[1]).with_name("answer").read_text().split()
-        result = (1, {}) if answer == "cancel" else (0, {"uris": GLib.Variant("as", [answer])})
+        result = {"cancel": (1, {}), "other": (2, {})}.get(answer, (0, {"uris": GLib.Variant("as", [answer])}))
         reply = lambda: invocation.return_value(GLib.Variant("(ua{sv})", result))
         return GLib.timeout_add_seconds(int(delay), reply) if int(delay) else reply()
     if method == "ChooseApplication":
@@ -1015,6 +1015,22 @@ class TestPortal(unittest.TestCase):
         self.assertEqual(len(self.asked()), 1)
         self.assertIn("[chat] browse kind=portal key=boss_clanker_image code=1 path=\n", err)
         self.portal_alive()
+
+    def test_browse_falls_back_to_the_tk_dialog_when_the_portal_fails_the_pick(self):
+        self.bus()
+        got, err = self.browse("other")
+        self.assertEqual((got["path"], len(self.asked())), ("/from/tk.png", 1))
+        self.assertEqual(got["tk"], [[["PNG images", "*.png"], ["All files", "*"]]])
+        self.assertIn("[chat] browse kind=portal key=boss_clanker_image code=2 path= why=", err)
+        self.assertIn("[chat] browse kind=tk key=boss_clanker_image path=/from/tk.png\n", err)
+        self.portal_alive()
+
+    def test_window_id_without_a_display_is_empty(self):
+        # a display xlib cannot open must not take the chat window down
+        probe = ("import chat, types\nwin = types.SimpleNamespace(tk=types.SimpleNamespace(call=lambda *a: 'x11'),"
+                 " winfo_screen=lambda: ':4242.0', winfo_id=lambda: 1)\nprint(repr(chat.window_id(win)))")
+        r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=30, cwd=HERE)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "''"), r.stderr[-2000:])
 
     def test_browse_without_a_portal_falls_back_to_the_tk_dialog(self):
         self.bus(portal=False)
