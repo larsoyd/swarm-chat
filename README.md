@@ -58,6 +58,8 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
   and Tk 9.0 on Windows. The Windows installer bundles all three
 - `xdg-open` to open images, folders, patches and links on Linux. `gdbus` and a file manager with the
   FileManager1 interface to select a clicked file
+- On Linux, `swarm start` keeps a hidden `swarm-chat.desktop` entry and icon under `$XDG_DATA_HOME`.
+  Wayland docks need it to show the window icon
 - For the skill, use [local Codex with subagents](https://developers.openai.com/codex/subagents/)
   or [Claude Code](https://code.claude.com/docs/en/setup). All participants need access to the same room directory.
   The Claude Code watcher uses Bash, available on Windows with Git for Windows.

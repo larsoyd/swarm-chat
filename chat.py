@@ -525,7 +525,7 @@ class Chat:
         self.deadline = deadline or time.monotonic() + a.max_hours * 3600
         # a hot reload keeps the root, a new x window would open on whichever monitor holds the mouse
         if root is None:
-            root = tk.Tk(className="swarm-chat")
+            root = tk.Tk(className=lib.WINDOW_CLASS)
             root.geometry(a.geometry or "720x680")
         self.tk, self.globals = root, []
         self.icons = icons()

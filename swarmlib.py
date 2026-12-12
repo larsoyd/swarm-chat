@@ -22,6 +22,8 @@ MAX_TEXT = 400
 SYSTEM = "swarm"
 BOSS = "boss"
 BOSS_NAME = "THE_BOSS"
+WINDOW_CLASS = "swarm-chat"
+BADGE_DIR = Path(__file__).resolve().parent / "badges"
 
 
 def label(name):
@@ -37,6 +39,28 @@ def command(path, frozen, windows=WINDOWS):
     if windows and "MSYSTEM" not in os.environ:
         return f'& "{path}"' if frozen else f'python "{path}"'
     return shlex.quote(path) if frozen or not windows else f"python {shlex.quote(path)}"
+
+
+def data_home():
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+
+
+def install_desktop(home, swarm):
+    # tk capitalises the class, a wayland dock looks it up as the app id
+    entry = "\n".join(["[Desktop Entry]", "Type=Application", "Name=swarm chat", f'Exec="{swarm}" start',
+                       f"Icon={WINDOW_CLASS}", f"StartupWMClass={WINDOW_CLASS.capitalize()}", "NoDisplay=true", ""])
+    files = {home / "applications" / f"{WINDOW_CLASS}.desktop": entry.encode()}
+    for px in (36, 72):
+        files[home / "icons" / "hicolor" / f"{px}x{px}" / "apps" / f"{WINDOW_CLASS}.png"] = \
+            (BADGE_DIR / f"clanker-default-{px}.png").read_bytes()
+    written = 0
+    for path, data in files.items():
+        if path.exists() and path.read_bytes() == data:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        written += 1
+    return written
 
 
 def root():
