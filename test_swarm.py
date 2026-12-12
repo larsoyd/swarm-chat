@@ -636,8 +636,16 @@ class TestWindowLife(unittest.TestCase):
         meta = json.loads(Path(self.root, "life", "window.json").read_text())
         self.addCleanup(lambda: window_alive(meta) and run("stop", "--room", "life", env=self.env))
         self.log = Path(self.root, "life", "window.log")
-        wait_for(lambda: "[chat] start room=life" in self.log.read_text(errors="replace"), 30, f"start line in {self.log}")
+        wait_for(lambda: "[chat] ready" in self.log.read_text(errors="replace"), 30, f"ready line in {self.log}")
         return meta
+
+    def test_ready_after_history_and_map(self):
+        Path(self.root, "life").mkdir()
+        Path(self.root, "life", "chat.jsonl").write_text("")
+        self.assertEqual(run("post", "--room", "life", "--as", "ada", "said early", env=self.env).returncode, 0)
+        self.start()
+        log = self.log.read_text(errors="replace")
+        self.assertLess(log.index("shown ada: said early"), log.index("[chat] ready messages=1"), log)
 
     def wait_exit(self, meta, secs, why):
         try:
@@ -950,7 +958,7 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: "[chat] pin on" in self.wlog(), 5, "pin toggled by click")
         bump = time.time() + 5
         os.utime(skill / "swarmlib.py", (bump, bump))
-        wait_for(lambda: self.wlog().count("[chat] start") == 2, 10, "reload after touch")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "ready after the touch reload")
         log = self.wlog()
         self.assertIn("[chat] reloaded file=swarmlib.py", log)
         self.assertEqual(log.count("shown ada: before the reload"), 2, "history replayed after reload")
@@ -972,12 +980,10 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.wlog().count("[chat] start"), 2, "broken file must not reload")
         self.assertEqual(chat_pid(meta["pgid"]), pid)
         (skill / "emotes.py").write_text(good)
-        wait_for(lambda: self.wlog().count("[chat] start") == 3, 10, "reload once fixed")
-        # the start line is logged before the new window maps
-        wait_for(lambda: window_ids(self.x.display, "swarm: g"), 10, "window back after the fixed reload")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 3, 10, "ready after the fixed reload")
         wid = window_ids(self.x.display, "swarm: g")[0]
         subprocess.run(["xdotool", "key", "--window", wid, "F5"], env=xenv, timeout=10)
-        wait_for(lambda: self.wlog().count("[chat] start") == 4, 10, "F5 reload")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 4, 10, "ready after F5")
         self.assertIn("[chat] reloaded file=F5", self.wlog())
         self.assertEqual(chat_pid(meta["pgid"]), pid)
         self.assertNotIn("Traceback", self.wlog())
@@ -1063,7 +1069,7 @@ class TestWindow(unittest.TestCase):
         wait_for(self.image_fully_visible, 3, "page down back to the bottom")
         bump = time.time() + 5
         os.utime(skill / "swarmlib.py", (bump, bump))
-        wait_for(lambda: self.wlog().count("[chat] start") == 2, 10, "reload")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "ready after reload")
         wait_for(lambda: self.wlog().count("[chat] image shown") >= 4, 10, "thumbnails after reload")
         wait_for(self.image_fully_visible, 3, "bottom after reload")
         self.assertNotIn("Traceback", self.wlog())

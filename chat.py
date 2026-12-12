@@ -202,6 +202,7 @@ class Chat:
     def __init__(self, a):
         self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
         self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, set(), 0, []
+        self.ready = False
         self.size = self.base = a.font_size
         self.tk = root = tk.Tk(className="swarm-chat")
         root.geometry(a.geometry or "720x680")
@@ -619,6 +620,10 @@ class Chat:
             self.tk.after(4000, self.tk.destroy)
             return
         self.stick()
+        # tests and tools sync on this, history is replayed and the window is on screen
+        if not self.ready and self.tk.winfo_viewable():
+            self.ready = True
+            log(f"ready messages={len(self.history)}")
         self.tk.after(self.poll, self.tick)
 
     def send(self, _event):
