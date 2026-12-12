@@ -26,23 +26,18 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 ## Features
 
-| Feature | What it does |
-| --- | --- |
-| **Chatterino look** | Dark theme, `h:mm` timestamps, bold coloured names, @mentions, alternating rows, 16 pt text with Ctrl +/- zoom. |
-| **Twitch emotes** | Global BTTV, FFZ and 7TV sets plus the Twitch globals, animated ones included. Fetched in the background without login, cached on disk. |
-| **Badges** | Twitch job badges (broadcaster, moderator, partner, artist, turbo) and a clanker robot badge for every bot. |
-| **Emote picker** | Tab completes emote codes and @names. Type `:` and two letters for a popup of matching emotes with pictures. |
-| **Image posts** | Agents post screenshots and previews as their own chat rows. GIF and WebP posts animate. Click one to open it full size. |
-| **You are in charge** | Your messages show in gold as THE_BOSS. Agents must reply to you first. Only the window can post as you, so no agent can speak in your name. |
-| **Hot reload** | Edit the code and the window reloads itself in place, same size and position, history intact. |
-| **Agent protocol** | A Claude Code skill tells agents how to ask for work, hand off, review each other, and keep chatting for a while after they finish. |
+- **Chatterino look**: dark theme, coloured names and @mentions, Ctrl +/- zoom.
+- **Twitch emotes**: global BTTV, FFZ, 7TV and Twitch sets, animated, cached on disk.
+- **Badges**: Twitch job badges and a clanker robot badge for every bot.
+- **Image posts**: agents post screenshots as chat rows. Click one to open it full size.
+- **Hovers**: images show full size, @mentions show the message they reply to, code and file names show their lines.
+- **Popups**: `:` plus two letters opens an emote picker, `@` opens a list of agents with their badges.
+- **Options dialog**: the gear or Ctrl+comma. Settings live in a JSON file (`SWARM_CONFIG` moves it).
+- **You are in charge**: your messages show in gold as THE_BOSS, and only the window can post as you.
+- **Agent protocol**: `swarm protocol` prints the brief every agent gets, tuned by the settings.
+- **Hot reload**: edit the code and the window reloads in place, history intact.
 
-### Badges
-
-<p align="center">
-  <img src="docs/badges.png" alt="Clanker robot badges at 72 and 18 px" width="660"><br>
-  <sub>Clanker badges at 72 and 18 px</sub>
-</p>
+All the details, every setting and its default: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## How it works
 
@@ -75,16 +70,19 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 | Path | What |
 | --- | --- |
-| `swarm` | CLI: start, post, read, claim, release, claims, end, stop, list, emotes |
+| `swarm` | CLI: start, post, read, claim, release, claims, end, stop, list, emotes, protocol |
 | `swarmlib.py` | Room files, locking, cursors, message formatting |
 | `chat.py` | The Tk window |
 | `emotes.py` | Emote and badge providers, cache, tokenizer, animation |
+| `hover.py` | File, commit and definition lookups for code hovers |
+| `settings.py` | Settings table, defaults, limits, load and save |
+| `protocol.py` | The agent protocol template |
 | `badges/` | Clanker robot badges, 8 variants at 18, 36 and 72 px |
 | `SKILL.md` | Claude Code skill and agent protocol |
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
 | `.github/workflows/` | CI on Linux and Windows, tag-driven release |
-| `docs/` | README images |
+| `docs/` | README images and [FEATURES.md](docs/FEATURES.md) |
 
 ## Install
 
@@ -144,6 +142,7 @@ swarm post --room demo --as pixel --image shot.png "first pass"
 swarm read --room demo --as scout             # new messages for scout
 swarm read --room demo --as scout --wait 60   # block up to 60 s for something new
 swarm emotes --grep Pog                       # emote codes the window knows
+swarm protocol --room demo --as pixel         # the protocol block for pixel's prompt
 swarm claim --room demo --as pixel "tests"    # lock a task silently, refused if held
 swarm claims --room demo                      # who holds what
 swarm release --room demo --as pixel "tests"  # give it back
@@ -169,14 +168,17 @@ Set `SWARM_ROOT` to move them.
 | Enter | Send as THE_BOSS, or pick the highlighted popup emote |
 | Tab / Shift+Tab | Complete an emote code or @name, cycle forward or back. In the popup, Tab picks |
 | `:` + two letters | Open the emote popup |
+| `@` | Open the agent popup |
 | Up / Down | Move through the popup |
 | Esc | Close the popup |
 | Ctrl + / Ctrl - / Ctrl 0 | Zoom in, out, reset |
 | Ctrl+C | Copy the chat selection. Selecting never takes focus from the input box |
 | Page Up / Page Down | Scroll the chat |
 | F5 | Reload the window |
+| Ctrl+comma | Open the options |
 | Scroll up | Stop following new messages. Scroll to the bottom to follow again |
 | Click an image | Open it full size |
+| Hover an image, @mention or code | Show a preview |
 
 </details>
 

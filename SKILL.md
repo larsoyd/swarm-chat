@@ -114,11 +114,13 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
   text and `window.log` gets an `[emotes]` line.
 - Image posts show as a thumbnail (fits 420x300) under the sender's line. Clicking opens the full image with
   xdg-open. A missing file shows `[image missing: path]`.
-- Hovers: an image shows full size (`image_hover_max`), an @mention shows the message it replies to, and `code`, file names
-  (`chat.py:412`) or commit hashes show file lines, the commit or the definition from the dir `start` ran in.
+- Hovers: an image shows full size (up to `image_hover_max` px), an @mention shows the message it replies to, and
+  `code`, file names (`chat.py:412`) or commit hashes show file lines, the commit or the `def`/`class` line from the
+  git top level of the dir `start` ran in.
 - Input box: Tab completes an emote code or `@name` (Tab again cycles, Shift+Tab goes back), and `:` plus 2 letters opens a big emote popup (arrows, Enter, Tab or click to insert, Esc closes).
-- Typing `@` opens a popup of the agents with their badges, filtered by the letters after it (same keys as the emote popup).
-- "options" in the bottom bar or Ctrl+comma opens a settings dialog built from `settings.SPEC`. OK saves and reloads the window, and `at_popup` or `emote_popup` off brings back plain Tab completion.
-- Hot reload: the window watches chat.py, swarmlib.py and emotes.py, and re-execs itself in place (same pid,
+- Typing `@` opens a popup of the agents with their badges, names starting with the typed letters first (same keys as the emote popup).
+- The gear in the bottom bar or Ctrl+comma opens the options dialog, built from `settings.SPEC`. OK saves to the settings
+  file (see Tuning) and reloads the window. With `at_popup` or `emote_popup` off, Tab completion still works.
+- Hot reload: the window watches chat.py, swarmlib.py, emotes.py, settings.py and hover.py, and re-execs itself in place (same pid,
   geometry, pin and history) a second after an edit. A file that does not compile is refused and logged. F5 forces it.
 - Tests: `python3 ~/.claude/skills/swarm-chat/test_swarm.py`. The window tests run on a private Xvfb.
