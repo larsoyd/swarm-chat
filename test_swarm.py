@@ -654,21 +654,27 @@ class TestSettings(unittest.TestCase):
 
 
 class TestAtHits(unittest.TestCase):
-    def test_bare_at_lists_every_agent(self):
+    # agents come most recent speaker first
+    def test_bare_at_lists_every_agent_by_recency(self):
         import chat
-        self.assertEqual(chat.at_hits("", {"bob", "Ada", "otter"}), ["@Ada", "@bob", "@otter"])
+        self.assertEqual(chat.at_hits("", ["otter", "bob", "Ada"]), ["@otter", "@bob", "@Ada"])
+
+    def test_prefix_beats_a_more_recent_substring(self):
+        import chat
+        self.assertEqual(chat.at_hits("o", ["scout", "bob", "otter"]), ["@otter", "@scout", "@bob"])
+        self.assertEqual(chat.at_hits("O", ["scout", "oak", "otter"]), ["@oak", "@otter", "@scout"])
 
     def test_letters_filter_prefix_then_substring(self):
         import chat
-        agents = {"ada", "bix", "bob", "otter", "rob"}
-        self.assertEqual(chat.at_hits("b", agents), ["@bix", "@bob", "@rob"])
-        self.assertEqual(chat.at_hits("BO", agents), ["@bob"])
-        self.assertEqual(chat.at_hits("t", agents), ["@otter"])
-        self.assertEqual(chat.at_hits("zz", agents), [])
+        recent = ["rob", "bob", "otter", "bix", "ada"]
+        self.assertEqual(chat.at_hits("b", recent), ["@bob", "@bix", "@rob"])
+        self.assertEqual(chat.at_hits("BO", recent), ["@bob"])
+        self.assertEqual(chat.at_hits("t", recent), ["@otter"])
+        self.assertEqual(chat.at_hits("zz", recent), [])
 
     def test_capped(self):
         import chat
-        self.assertEqual(len(chat.at_hits("", {f"a{i}" for i in range(50)})), chat.POP_CAP)
+        self.assertEqual(len(chat.at_hits("", [f"a{i}" for i in range(50)])), chat.POP_CAP)
 
 
 def code_repo(d):
@@ -1477,14 +1483,18 @@ class TestWindow(unittest.TestCase):
 
     def test_at_popup(self):
         self.start()
-        for who in ("ada", "bix", "bob", "otter"):
+        for who in ("ada", "bix", "bob", "otter", "scout"):
             self.post(who, f"{who} checking in")
-        wait_for(lambda: "shown otter: otter checking in" in self.wlog(), 5, "senders shown")
+        self.post("bix", "and again")
+        wait_for(lambda: "shown bix: and again" in self.wlog(), 5, "senders shown")
         self.focus()
         self.type("hey @")
-        wait_for(lambda: "[chat] popup query=@ shown=4 top=@ada,@bix,@bob" in self.wlog(), 5, "popup for a bare @")
+        wait_for(lambda: "[chat] popup query=@ shown=5 top=@bix,@scout,@otter" in self.wlog(), 5, "popup for a bare @")
         time.sleep(0.5)
-        im, box = self.popup_shot("swarm-at-popup.png")
+        im = self.window_shot(window_ids(self.x.display, "swarm: g")[0], "swarm-at-popup.png")
+        self.assertEqual(im.size, (720, 680), "shot cropped to the window")
+        px = im.load()
+        box = lambda f: [(x, y) for x in range(im.width) for y in range(im.height) if f(px[x, y])]
         px = im.load()
         entry = [y for y in range(im.height) if px[100, y] == (0x24, 0x24, 0x24)]
         picked = [y for y in range(im.height) if px[400, y] == (0x3a, 0x3a, 0x3a)]
@@ -1493,7 +1503,11 @@ class TestWindow(unittest.TestCase):
         self.assertGreater(len(teal), 100, "the picked row shows the clanker badge")
         turbo = [p for p in box(lambda c: c == (120, 120, 120)) if max(picked) < p[1] < min(entry)]
         self.assertGreater(len(turbo), 300, "otter's row shows its job badge")
-        self.type("b")
+        self.keys("BackSpace")
+        self.type("@o")
+        wait_for(lambda: "[chat] popup query=@o shown=3 top=@otter,@scout,@bob" in self.wlog(), 5, "closest name first")
+        self.keys("BackSpace", "BackSpace")
+        self.type("@b")
         wait_for(lambda: "[chat] popup query=@b shown=2 top=@bix,@bob" in self.wlog(), 5, "filtered to b")
         self.type("o")
         wait_for(lambda: "[chat] popup query=@bo shown=1 top=@bob" in self.wlog(), 5, "filtered to bo")
@@ -1502,12 +1516,13 @@ class TestWindow(unittest.TestCase):
         self.type("hi")
         self.sent("hey @bob hi", 1)
         self.type("@t")
-        wait_for(lambda: "[chat] popup query=@t shown=1 top=@otter" in self.wlog(), 5, "substring match")
+        wait_for(lambda: "[chat] popup query=@t shown=2 top=@scout,@otter" in self.wlog(), 5, "substring match")
         self.keys("Tab")
+        n = self.wlog().count("[chat] popup query=@ shown=5")
         self.type("and @")
-        wait_for(lambda: self.wlog().count("[chat] popup query=@ shown=4") == 3, 5, "bare @ again")
+        wait_for(lambda: self.wlog().count("[chat] popup query=@ shown=5") == n + 1, 5, "bare @ again")
         self.keys("Down", "Down", "Return")
-        self.sent("@otter and @bob", 2)
+        self.sent("@scout and @otter", 2)
         self.type("@a")
         wait_for(lambda: "[chat] popup query=@a " in self.wlog(), 5, "popup for @a")
         self.keys("Escape")
@@ -1528,6 +1543,13 @@ class TestWindow(unittest.TestCase):
         subprocess.run(["xdotool", "mousemove", "--window", wid, str(x % w), str(y % h), "click", "1"], env=xenv,
                        timeout=10)
         time.sleep(0.3)
+
+    def window_shot(self, wid, name):
+        path = str(Path(SHOT).with_name(name))
+        subprocess.run(["import", "-display", self.x.display, "-window", wid, path], timeout=20, check=True)
+        from PIL import Image
+        with Image.open(path) as im:
+            return im.convert("RGB")
 
     def test_options_dialog(self):
         self.qx_fixture(0)

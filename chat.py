@@ -54,8 +54,10 @@ def icons():
         return [ImageTk.PhotoImage(im.convert("RGBA").resize((px, px), Image.LANCZOS)) for px in (32, 16)]
 
 
-def at_hits(query, agents):
-    names = sorted(agents, key=str.lower) if not query else emotes.matches(query, agents, inner=True)
+def at_hits(query, recent):
+    # names that start with the query first, the latest speaker first among equals
+    q = query.lower()
+    names = sorted((n for n in recent if q in n.lower()), key=lambda n: not n.lower().startswith(q))
     return ["@" + n for n in names[:POP_CAP]]
 
 
@@ -439,7 +441,7 @@ class Options:
 class Chat:
     def __init__(self, a):
         self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
-        self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, set(), 0, []
+        self.offset, self.colours, self.agents, self.rows, self.history = 0, {}, {}, 0, []
         self.ready, self.cfg = False, settings.load()
         self.starts, self.pictures, self.claimed = [], {}, None
         self.size = self.base = a.font_size
@@ -587,7 +589,7 @@ class Chat:
         at = self.cfg["at_popup"] and re.fullmatch(r"@(\w*)", word)
         colon = self.cfg["emote_popup"] and re.fullmatch(r":(\w{2,})", word)
         if at:
-            query, hits = word, at_hits(at[1], self.agents)
+            query, hits = word, at_hits(at[1], reversed(self.agents))
         else:
             query = colon[1] if colon else None
             hits = emotes.matches(query, self.emotes.codes, inner=True, cap=POP_CAP) if colon else []
@@ -790,7 +792,8 @@ class Chat:
         if to:
             self.colour(to)
         if who not in FIXED:
-            self.agents.add(who)
+            # kept in speaking order, latest last
+            self.agents[who] = self.agents.pop(who, None)
         t, parity = self.text, self.rows % 2
         self.rows += 1
         self.starts.append(int(t.index("end-1c").split(".")[0]))
