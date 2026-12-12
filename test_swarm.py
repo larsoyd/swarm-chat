@@ -600,8 +600,11 @@ class TestClock(unittest.TestCase):
 class TestWaitReady(unittest.TestCase):
     def test_ready_line_split_across_writes_still_counts(self):
         import importlib.machinery
+        import importlib.util
         import threading
-        cli = importlib.machinery.SourceFileLoader("swarm_cli", SWARM).load_module()
+        loader = importlib.machinery.SourceFileLoader("swarm_cli", SWARM)
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader("swarm_cli", loader))
+        loader.exec_module(cli)
         d = tempfile.mkdtemp(prefix="swarm-ready-")
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         log = Path(d, "window.log")
