@@ -143,6 +143,8 @@ python3 test_swarm.py
 - Source builds reload edits in place. Portable Windows builds refresh settings and replay chat with F5. Code updates need a new build.
 - The Twitch global list comes from a [public mirror](https://emotes.adamcy.pl/v1/global/emotes/twitch) and can lag.
 - Third-party emotes and badges stay with their creators. `SWARM_OFFLINE=1` reuses the cache without network requests.
+- Tk has no monitor API. A hover larger than the chat window is centred on it within the screen, and one that would
+  cover the pointer is placed by the screen edges. Either can still cross onto another monitor.
 
 ## License
 

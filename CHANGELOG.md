@@ -14,6 +14,7 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - Clicking an agent's name in the chat puts `@name` into the input box at the cursor.
 - On Linux, `swarm start` installs a desktop entry and clanker icons under `$XDG_DATA_HOME`, so Wayland docks show the window's icon.
 - The options dialog shares the main window's class, so Wayland docks group it under the swarm icon.
+- The options dialog opens centred over the chat window instead of at the top-left of the monitor, and stays on screen.
 - THE_BOSS picks their own job badge and clanker badge, a new crowned one or their own PNG, on the options page "You".
 - The protocol makes every agent delegate all hands-on work, suite runs included, and an agent that cannot launch
   a worker now waits for the manager instead of going heads-down.
@@ -26,6 +27,8 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 - On Windows, clicking a file name selects it in Explorer, also when the name has spaces or quotes. A missing file
   opens its folder.
 - Tests drive the real openers on Windows and macOS and the real desktop portal on Linux.
+- Hovers that fit stay inside the chat window, and every hover hides when a click on a link or image opens it. On a
+  desktop where focus follows the hover, a file manager or viewer opened from it no longer lands on another monitor.
 
 ## 0.3.0 - 2026-12-12
 

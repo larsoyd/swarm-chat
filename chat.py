@@ -501,7 +501,19 @@ class Hover:
     def move(self):
         self.top.update_idletasks()
         w, h = self.top.winfo_reqwidth(), self.top.winfo_reqheight()
-        x, y, w, h = hover.place(*self.at, w, h, self.top.winfo_screenwidth(), self.top.winfo_screenheight())
+        sw, sh = self.top.winfo_screenwidth(), self.top.winfo_screenheight()
+        w, h = min(w, sw), min(h, sh)
+        # kept inside the chat window, so it never spills onto the next monitor
+        win = self.chat.tk
+        wx, wy, ww, wh = win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height()
+        px, py = self.at
+        x, y, _, _ = hover.place(px - wx, py - wy, min(w, ww), min(h, wh), ww, wh)
+        # larger than the window it is centred on it instead, still on screen
+        x = wx + x if w <= ww else max(0, min(wx + (ww - w) // 2, sw - w))
+        y = wy + y if h <= wh else max(0, min(wy + (wh - h) // 2, sh - h))
+        # under the pointer it would take the leave and hide, so it goes by the screen as before
+        if x <= px < x + w and y <= py < y + h:
+            x, y, w, h = hover.place(px, py, w, h, sw, sh)
         self.top.geometry(f"{w}x{h}+{x}+{y}")
         self.top.update_idletasks()
         return f"{w}x{h}+{x}+{y}"
@@ -520,6 +532,8 @@ class Options:
     def __init__(self, chat):
         self.chat, self.pages = chat, settings.pages()
         self.win = win = tk.Toplevel(chat.tk, class_=lib.WINDOW_X_CLASS, bg=WINDOW)
+        # hidden until placed, a wm may put it where it first maps and ignore a later move
+        win.withdraw()
         win.title("swarm options")
         # a pinned main window would otherwise cover the dialog
         win.transient(chat.tk)
@@ -552,7 +566,13 @@ class Options:
         self.list.selection_set(0)
         self.show(next(iter(self.pages)))
         win.update_idletasks()
-        win.minsize(win.winfo_reqwidth(), win.winfo_reqheight())
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        win.minsize(w, h)
+        # centred over the chat window, pulled back on screen near an edge
+        x = chat.tk.winfo_rootx() + (chat.tk.winfo_width() - w) // 2
+        y = chat.tk.winfo_rooty() + (chat.tk.winfo_height() - h) // 2
+        win.geometry(f"+{max(0, min(x, win.winfo_screenwidth() - w))}+{max(0, min(y, win.winfo_screenheight() - h))}")
+        win.deiconify()
         win.after(100, self.list.focus_force)
 
     def page(self, name, keys):
@@ -1206,7 +1226,8 @@ class Chat:
         self.text.image_create("end", image=photo, align="bottom")
         self.text.tag_add(row[0], "end-2c")
         self.text.tag_add(tag, "end-2c")
-        self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path, parent=window_id(self.tk)))
+        self.text.tag_bind(tag, "<Button-1>",
+                           lambda _e: (self.hover.hide("click"), self.open(path, parent=window_id(self.tk))))
 
     def open(self, path, portal=True, parent=""):
         opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "open" if lib.MACOS else "xdg-open")
@@ -1224,9 +1245,13 @@ class Chat:
         token = t.get(*t.tag_prevrange("ref", f"{t.index(f'@{e.x},{e.y}')}+1c"))
         kind, *_, target = self.lookups.found.get(token) or (None, None)
         if kind in ("file", "def") and self.cfg["click_files"]:
-            threading.Thread(target=self.reveal, args=(target, window_id(self.tk)), daemon=True).start()
+            job, args = self.reveal, (target, window_id(self.tk))
         elif kind == "commit" and self.cfg["click_commits"]:
-            threading.Thread(target=self.browse, args=(target,), daemon=True).start()
+            job, args = self.browse, (target,)
+        else:
+            return
+        self.hover.hide("click")
+        threading.Thread(target=job, args=args, daemon=True).start()
 
     def hand_over(self, path, parent):
         if self.portal("OpenFile", path, parent):
