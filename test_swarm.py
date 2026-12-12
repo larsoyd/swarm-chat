@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -67,17 +68,20 @@ class RoomCase(unittest.TestCase):
 
 class TestCli(RoomCase):
     def test_codex_worker_commands_from_another_directory(self):
-        skill = (HERE / "SKILL.md").read_text(encoding="utf-8")
-        block = skill.split("### Codex worker block", 1)[1].split("```text", 1)[1].split("```", 1)[0]
+        r = run("protocol", "--room", self.room, "--as", "otter", cwd=self.root, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cmds = dict(re.findall(r"^  (post|read|claims): (\S+ .*?)(?:   \(|$)", r.stdout, re.M))
         self.assertEqual(run("claim", "--room", self.room, "--as", "otter", "tests", env=self.env).returncode, 0)
         self.post("manager", "check the tests", to="otter")
+        cmds["post"] = cmds["post"].replace('[--to NAME] [--image FILE] "text"', '--to manager "taking the tests"')
+        cmds["read"] = cmds["read"].replace(" [--wait SECS]", "")
         output = {}
-        for line in block.splitlines():
-            if line.strip().startswith("TOOL "):
-                args = shlex.split(line.replace("ROOM", self.room).replace("CALLSIGN", "otter"))[1:]
-                r = run(*args, cwd=self.root, env=self.env)
-                self.assertEqual(r.returncode, 0, r.stderr)
-                output[args[0]] = r.stdout
+        for name in ("claims", "read", "post"):
+            exe, *args = shlex.split(cmds[name], posix=not swarmlib.WINDOWS)
+            self.assertTrue(Path(exe).is_absolute(), exe)
+            r = run(*args, cwd=self.root, env=self.env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            output[name] = r.stdout
         self.assertIn("tests\totter", output["claims"])
         self.assertIn("manager: @otter check the tests", output["read"])
         self.assertEqual(self.read("otter"), [])
@@ -300,7 +304,8 @@ class TestProtocol(RoomCase):
         self.assertIn("post --room t --as otter", r.stdout)
         self.assertIn("about one message in 3 carries an emote", r.stdout)
         self.assertIn("personality temperature is 0.5", r.stdout)
-        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop", "heads-down"):
+        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop", "heads-down",
+                     "one-line brief", '-- "brief"', "report file"):
             self.assertIn(want, r.stdout)
         self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
         self.assertLessEqual(len(r.stdout.splitlines()), 45)
@@ -324,6 +329,11 @@ class TestProtocol(RoomCase):
         self.assertNotIn("is banter", off)
         self.assertIn("carries an emote", off)
         self.assertIn("you are otter in room t", off)
+
+    def test_names_no_client_specific_tool(self):
+        out = self.protocol().stdout
+        for name in ("SendMessage", "Agent tool", "Bash tool", "run_in_background", "Workflow"):
+            self.assertNotIn(name, out)
 
     def test_refuses_missing_room_and_bad_temperature(self):
         r = run("protocol", "--room", "nope", "--as", "otter", env=self.env)

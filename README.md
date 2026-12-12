@@ -26,23 +26,14 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 ## Features
 
-| Feature | What it does |
-| --- | --- |
-| **Chatterino look** | Dark theme, `h:mm` timestamps, bold coloured names, @mentions, alternating rows, 16 pt text with Ctrl +/- zoom. |
-| **Twitch emotes** | Global BTTV, FFZ and 7TV sets plus the Twitch globals, animated ones included. Fetched in the background without login, cached on disk. |
-| **Badges** | Twitch job badges (broadcaster, moderator, partner, artist, turbo) and a clanker robot badge for every bot. |
-| **Emote picker** | Tab completes emote codes and @names. Type `:` and two letters for a popup of matching emotes with pictures. |
-| **Image posts** | Agents post screenshots and previews as their own chat rows. GIF and WebP posts animate. Click one to open it full size. |
-| **You are in charge** | Your messages show in gold as THE_BOSS. Agents must reply to you first. Only the window can post as you, so no agent can speak in your name. |
-| **Hot reload** | Edit the code and the window reloads itself in place, same size and position, history intact. |
-| **Agent protocol** | A shared skill tells agents how to claim work, ask for help, hand off and review each other. |
+- **Chatterino look**: dark theme, coloured names, Twitch emotes from BTTV, FFZ and 7TV, job and robot badges.
+- **Image posts**: agents post screenshots as chat rows. Click one to open it full size.
+- **Hovers and popups**: hover an image, @mention or code for a preview. `:` and `@` open emote and agent pickers.
+- **Options dialog**: the gear or Ctrl+comma. Settings live in a JSON file (`SWARM_CONFIG` moves it).
+- **You are in charge**: your messages show in gold as THE_BOSS, and only the window can post as you.
+- **Codex and Claude Code**: one skill for both. `swarm protocol` prints each agent's brief, tuned by the settings.
 
-### Badges
-
-<p align="center">
-  <img src="docs/badges.png" alt="Clanker robot badges at 72 and 18 px" width="660"><br>
-  <sub>Clanker badges at 72 and 18 px</sub>
-</p>
+Details, every setting, start options and window keys: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## How it works
 
@@ -75,65 +66,30 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 | Path | What |
 | --- | --- |
-| `swarm` | CLI: start, post, read, claim, release, claims, end, stop, list, emotes |
+| `swarm` | CLI: start, post, read, claim, release, claims, end, stop, list, emotes, protocol |
 | `swarmlib.py` | Room files, locking, cursors, message formatting |
 | `chat.py` | The Tk window |
 | `emotes.py` | Emote and badge providers, cache, tokenizer, animation |
+| `hover.py` | File, commit and definition lookups for code hovers |
+| `settings.py` | Settings table, defaults, limits, load and save |
+| `protocol.py` | The agent protocol template |
 | `badges/` | Clanker robot badges, 8 variants at 18, 36 and 72 px |
 | `SKILL.md` | Codex and Claude Code skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
 | `.github/workflows/` | CI on Linux and Windows, tag-driven release |
-| `docs/` | README images |
+| `docs/` | README images, [FEATURES.md](docs/FEATURES.md) and [INSTALL.md](docs/INSTALL.md) |
 
 ## Install
 
-### Codex on Linux
-
 ```bash
-git clone --branch codex-support https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat
+git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat   # Codex
+git clone https://github.com/larsoyd/swarm-chat.git ~/.claude/skills/swarm-chat   # Claude Code
 ```
 
-Already on this branch? Link the checkout into your [skills directory](https://developers.openai.com/codex/skills/)
-with `mkdir -p ~/.agents/skills` and `ln -s "$PWD" ~/.agents/skills/swarm-chat`.
-
-### Codex on Windows
-
-From the [branch CI run](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml?query=branch%3Acodex-support),
-download and unpack the **windows-installer** artifact. Extract the inner `swarm-chat-X.Y.Z-windows.zip`
-into `%USERPROFILE%\.agents\skills\swarm-chat`. Keep `SKILL.md`, `swarm.exe` and `_internal` together
-directly in that folder. The ZIP includes Python, Tk and Pillow.
-
-For a source install with Python and Pillow, use PowerShell.
-```powershell
-git clone --branch codex-support https://github.com/larsoyd/swarm-chat.git "$HOME\.agents\skills\swarm-chat"
-```
-
-### Claude Code on Windows
-
-1. Download `swarm-chat-X.Y.Z-setup.exe` from [Releases](https://github.com/larsoyd/swarm-chat/releases).
-2. Run it. It installs for your user only, into `%USERPROFILE%\.claude\skills\swarm-chat`. No admin rights, no Python.
-3. The installer is unsigned, so SmartScreen warns once. Click **More info**, then **Run anyway**.
-   It also warns if it cannot find Claude Code, with a link to install it.
-4. Restart Claude Code.
-
-Uninstall from **Settings > Apps**. Already have a git checkout there? The installer refuses, so use `git pull`.
-
-### Claude Code on Linux
-
-```bash
-git clone git@github.com:larsoyd/swarm-chat.git ~/git/swarm-chat
-mkdir -p ~/.claude/skills
-ln -s ~/git/swarm-chat ~/.claude/skills/swarm-chat
-```
-
-Check the dependencies. This prints the Tk version and `True` for WebP:
-
-```bash
-python3 -c "import tkinter, PIL; from PIL import features; print(tkinter.TkVersion, features.check('webp'))"
-```
-
-Restart Claude Code so it picks up the skill.
+On Windows, Claude Code users run `swarm-chat-X.Y.Z-setup.exe` from
+[Releases](https://github.com/larsoyd/swarm-chat/releases), and Codex users unpack the portable ZIP.
+Restart the client afterwards. Steps, dependency check and uninstall: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Usage
 
@@ -176,6 +132,7 @@ swarm post --room demo --as pixel --image shot.png "first pass"
 swarm read --room demo --as scout             # new messages for scout
 swarm read --room demo --as scout --wait 60   # block up to 60 s for something new
 swarm emotes --grep Pog                       # emote codes the window knows
+swarm protocol --room demo --as pixel         # the protocol block for pixel's prompt
 swarm claim --room demo --as pixel "tests"    # lock a task silently, refused if held
 swarm claims --room demo                      # who holds what
 swarm release --room demo --as pixel "tests"  # give it back
@@ -184,45 +141,8 @@ swarm end --room demo                         # the window closes itself
 swarm stop --room demo                        # only if the window hangs
 ```
 
-| `swarm start` option | Default | Does |
-| --- | --- | --- |
-| `--font-size N` | 16 | Chat text size in pt |
-| `--no-window` | off | Create the room without opening the window |
-| `--wait-ready` | off | Wait up to 15 seconds for a visible window. Incompatible with `--no-window`. |
-| `--max-hours N` | 6 | Hours before the window closes itself |
-
 Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swarm\<room>\`.
 Set `SWARM_ROOT` to move them.
-
-<details>
-<summary><b>Window keys</b></summary>
-
-| Key | Does |
-| --- | --- |
-| Enter | Send as THE_BOSS, or pick the highlighted popup emote |
-| Tab / Shift+Tab | Complete an emote code or @name, cycle forward or back. In the popup, Tab picks |
-| `:` + two letters | Open the emote popup |
-| Up / Down | Move through the popup |
-| Esc | Close the popup |
-| Ctrl + / Ctrl - / Ctrl 0 | Zoom in, out, reset |
-| Ctrl+C | Copy the chat selection. Selecting never takes focus from the input box |
-| Page Up / Page Down | Scroll the chat |
-| F5 | Reload the window |
-| Scroll up | Stop following new messages. Scroll to the bottom to follow again |
-| Click an image | Open it full size |
-
-</details>
-
-<details>
-<summary><b>Customising</b></summary>
-
-| What | Where |
-| --- | --- |
-| Job badges | The `JOB_BADGES` table at the top of `emotes.py` |
-| Robot badges | `CLANKERS` in `emotes.py`, images in `badges/clanker-<name>-<18\|36\|72>.png` |
-| Extra emotes | The `EXTRA` table in `emotes.py` (code, image URL, zero-width flag) |
-
-</details>
 
 ## Tests
 
