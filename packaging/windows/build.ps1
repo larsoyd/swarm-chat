@@ -10,7 +10,10 @@ try {
     $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
     & $iscc /Qp "/DAppVersion=$Version" packaging\windows\swarm-chat.iss
     if ($LASTEXITCODE) { throw "[build] iscc failed rc=$LASTEXITCODE" }
-    Get-ChildItem dist\*.exe | ForEach-Object { "[build] installer=$($_.Name) bytes=$($_.Length)" }
+    Copy-Item SKILL.md, README.md dist\swarm\
+    python -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', 'dist/swarm')" "dist/swarm-chat-$Version-windows"
+    if ($LASTEXITCODE) { throw "[build] portable skill archive rc=$LASTEXITCODE" }
+    Get-ChildItem dist\*.exe, dist\*.zip | ForEach-Object { "[build] file=$($_.Name) bytes=$($_.Length)" }
 } finally {
     Pop-Location
 }

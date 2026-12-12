@@ -58,6 +58,7 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
 """,
 }
 
+
 def protocol(swarm, room, me, cfg):
     # sections without a setting of their own always stay
     text = "".join(s for k, s in SECTIONS.items() if cfg.get(k, True))

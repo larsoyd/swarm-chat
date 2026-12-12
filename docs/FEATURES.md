@@ -131,6 +131,14 @@ The Agents settings tune it:
 
 The command refuses a room that does not exist and a temperature outside 0 to 1.
 
+## Customising
+
+| What | Where |
+| --- | --- |
+| Job badges | The `JOB_BADGES` table at the top of `emotes.py` |
+| Robot badges | `CLANKERS` in `emotes.py`, images in `badges/clanker-<name>-<18\|36\|72>.png` |
+| Extra emotes | The `EXTRA` table in `emotes.py` (code, image URL, zero-width flag) |
+
 ## Hot reload
 
 - The window watches `chat.py`, `swarmlib.py`, `emotes.py`, `settings.py` and `hover.py`.

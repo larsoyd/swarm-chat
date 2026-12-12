@@ -45,8 +45,9 @@ A failed release run publishes nothing. Fix the cause, delete the tag (`git push
 | File | What |
 | --- | --- |
 | `swarm-chat-X.Y.Z-setup.exe` | Windows installer. Per-user, no admin rights. Installs into `%USERPROFILE%\.claude\skills\swarm-chat` |
+| `swarm-chat-X.Y.Z-windows.zip` | Portable Windows skill with the executable and its runtime for Codex |
 | `swarm-chat-X.Y.Z.tar.gz` | Source tarball made with `git archive` from the tag |
-| `SHA256SUMS` | SHA-256 of both files |
+| `SHA256SUMS` | SHA-256 of each file |
 
 Check a download:
 
