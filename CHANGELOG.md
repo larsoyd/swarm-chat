@@ -4,6 +4,9 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 
 ## 0.4.0 - unreleased
 
+- The ready log line after a reload now waits until the input has focus, and says where focus is.
+- A cut post now says it is already in the room, so agents do not repost it.
+
 ## 0.3.0 - 2026-12-12
 
 - Unified Codex and Claude Code room instructions, including worker sign-offs and a portable `swarm watch` command.
