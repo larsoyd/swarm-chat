@@ -47,6 +47,11 @@ def icons():
         return [ImageTk.PhotoImage(im.convert("RGBA").resize((px, px), Image.LANCZOS)) for px in (32, 16)]
 
 
+def at_hits(query, agents):
+    names = sorted(agents, key=str.lower) if not query else emotes.matches(query, agents, inner=True)
+    return ["@" + n for n in names[:POP_CAP]]
+
+
 def log(msg):
     print(f"[chat] {msg}", file=sys.stderr, flush=True)
 
@@ -199,6 +204,97 @@ class Emotes:
                 self.paint(dropped, 0)
 
 
+class Options:
+    # chatterino style settings, every page and control comes from settings.SPEC
+    def __init__(self, chat):
+        self.chat, self.pages = chat, settings.pages()
+        self.win = win = tk.Toplevel(chat.tk, bg=WINDOW)
+        win.title("swarm options")
+        win.geometry("640x420")
+        win.columnconfigure(1, weight=1)
+        win.rowconfigure(0, weight=1)
+        self.font, self.head = tkfont.Font(family=FAMILY, size=11), tkfont.Font(family=FAMILY, size=13, weight="bold")
+        self.list = tk.Listbox(win, bg=ROW, fg=FG, font=self.font, relief="flat", highlightthickness=0, width=14,
+                               activestyle="none", exportselection=False, selectbackground=PICKED,
+                               selectforeground=FG, borderwidth=0)
+        self.list.grid(row=0, column=0, sticky="ns", padx=(8, 0), pady=8)
+        self.vars = {k: tk.BooleanVar(value=v) if type(v) is bool else tk.StringVar(value=str(v))
+                     for k, v in chat.cfg.items()}
+        self.frames = {}
+        for page, keys in self.pages.items():
+            self.list.insert("end", "  " + page)
+            self.frames[page] = self.page(page, keys)
+        bar = tk.Frame(win, bg=WINDOW)
+        bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
+        for text, fn, side in (("Apply", self.apply, "right"), ("Cancel", self.cancel, "right"),
+                               ("OK", self.ok, "right"), ("Reset to defaults", self.reset, "left")):
+            tk.Button(bar, text=text, command=fn, bg=INPUT, fg=FG, font=self.font, relief="flat", width=len(text) + 2,
+                      activebackground=PICKED, activeforeground=FG, highlightthickness=0).pack(side=side, padx=(6, 0))
+        self.list.bind("<<ListboxSelect>>", lambda _e: self.show(list(self.pages)[self.list.curselection()[0]]))
+        win.bind("<Escape>", lambda _e: self.cancel())
+        win.bind("<Return>", lambda _e: self.ok())
+        win.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.list.selection_set(0)
+        self.show(next(iter(self.pages)))
+        win.after(100, self.list.focus_force)
+
+    def page(self, name, keys):
+        f = tk.Frame(self.win, bg=WINDOW)
+        tk.Label(f, text=name, bg=WINDOW, fg=FG, font=self.head).pack(anchor="w", pady=(0, 8))
+        for key in keys:
+            label, var, kind = settings.SPEC[key][2], self.vars[key], type(settings.DEFAULTS[key])
+            if kind is bool:
+                box = tk.Checkbutton(f, text=label, variable=var, bg=WINDOW, fg=FG, font=self.font, selectcolor=INPUT,
+                                     activebackground=WINDOW, activeforeground=FG, highlightthickness=1,
+                                     highlightbackground=WINDOW, highlightcolor=ACCENT)
+                box.pack(anchor="w", pady=2)
+                # tk lets Return toggle a focused checkbutton, here it only means OK
+                box.bind("<Return>", lambda _e: self.ok() or "break")
+                continue
+            row = tk.Frame(f, bg=WINDOW)
+            row.pack(anchor="w", fill="x", pady=2)
+            look = {"textvariable": var, "bg": INPUT, "fg": FG, "insertbackground": FG, "font": self.font,
+                    "relief": "flat", "highlightthickness": 1, "highlightbackground": BORDER, "highlightcolor": ACCENT}
+            if kind is str:
+                tk.Entry(row, width=24, **look).pack(side="right", padx=(8, 0))
+            else:
+                tk.Spinbox(row, from_=0, to=100000, increment=1 if kind is int else 0.1, width=8, buttonbackground=INPUT,
+                           **look).pack(side="right", padx=(8, 0))
+            tk.Label(row, text=label, bg=WINDOW, fg=FG, font=self.font).pack(side="left")
+        return f
+
+    def show(self, page):
+        for f in self.frames.values():
+            f.grid_forget()
+        self.frames[page].grid(row=0, column=1, sticky="nsew", padx=16, pady=8)
+        self.current = page
+        log(f"options page={page}")
+
+    def reset(self):
+        for key in self.pages[self.current]:
+            self.vars[key].set(settings.DEFAULTS[key])
+
+    def apply(self):
+        cfg = self.chat.cfg
+        new = {k: settings.coerce(k, var.get()) for k, var in self.vars.items()}
+        new = {k: v for k, v in new.items() if v is not None}
+        changed = [k for k in new if new[k] != cfg[k]]
+        cfg.update(new)
+        settings.save(settings.path(), cfg)
+        for k, var in self.vars.items():
+            var.set(cfg[k])
+        log(f"options saved keys={','.join(changed) or 'none'} path={settings.path()}")
+
+    def ok(self):
+        self.apply()
+        self.win.destroy()
+        self.chat.reload("options")
+
+    def cancel(self):
+        self.win.destroy()
+        log("options closed saved=no")
+
+
 class Chat:
     def __init__(self, a):
         self.dir, self.room, self.poll = Path(a.dir), a.room, a.poll_ms
@@ -245,6 +341,8 @@ class Chat:
         self.mtimes, self.pending = sources(), None
         root.after(1000, self.watch)
         root.bind_all("<F5>", lambda _e: self.reload("F5"))
+        root.bind_all("<Control-comma>", lambda _e: self.options())
+        self.dialog = None
         if a.pin:
             self.pin.set(True)
             self.toggle_pin()
@@ -267,6 +365,11 @@ class Chat:
         tk.Checkbutton(bar, text="pin", variable=self.pin, command=self.toggle_pin, bg=WINDOW, fg=DIM, font=self.small,
                        selectcolor=INPUT, activebackground=WINDOW, activeforeground=FG,
                        highlightthickness=0).pack(side="right", padx=(0, 6))
+        gear = tk.Label(bar, text="options", bg=WINDOW, fg=DIM, font=self.small, cursor="hand2")
+        gear.pack(side="right", padx=(0, 4))
+        gear.bind("<Button-1>", lambda _e: self.options())
+        gear.bind("<Enter>", lambda _e: gear.configure(fg=FG))
+        gear.bind("<Leave>", lambda _e: gear.configure(fg=DIM))
         self.box = box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
         self.typed = tk.StringVar()
@@ -325,26 +428,36 @@ class Chat:
         return "break"
 
     def suggest(self):
-        m = re.fullmatch(r":(\w{2,})", self.word()[0])
-        hits = emotes.matches(m[1], self.emotes.codes, inner=True, cap=POP_CAP) if m else []
+        word = self.word()[0]
+        at = self.cfg["at_popup"] and re.fullmatch(r"@(\w*)", word)
+        colon = self.cfg["emote_popup"] and re.fullmatch(r":(\w{2,})", word)
+        if at:
+            query, hits = word, at_hits(at[1], self.agents)
+        else:
+            query = colon[1] if colon else None
+            hits = emotes.matches(query, self.emotes.codes, inner=True, cap=POP_CAP) if colon else []
         if not hits:
             self.close_popup()
-        elif m[1] != self.query:
-            self.query, self.hits, self.picked = m[1], hits, 0
+        elif query != self.query:
+            self.query, self.hits, self.picked = query, hits, 0
             self.fill()
-            log(f"popup query={m[1]} shown={len(hits)} top={','.join(hits[:3])}")
+            log(f"popup query={query} shown={len(hits)} top={','.join(hits[:3])}")
 
     def fill(self):
         p, z = self.pop, self.size / BASE_PT
         pad, img = round(4 * z), round(32 * z)
         p.configure(state="normal", tabs=(round(img * 1.25) + 3 * pad,))
         p.delete("1.0", "end")
+        agents = self.hits[0].startswith("@")
         for i, code in enumerate(self.hits):
             tags = (f"r{i % 2}", f"p{i}")
-            p.image_create("end", image=self.emotes.pop(code), align="center", padx=pad)
-            p.insert("end", "\t" + code + "\n", tags)
+            if agents:
+                self.agent_row(code[1:], tags, z)
+            else:
+                p.image_create("end", image=self.emotes.pop(code), align="center", padx=pad)
+            p.insert("end", "\t" + code + "\n", tags + (("c:" + code[1:],) if agents else ()))
             for tag in tags:
-                p.tag_add(tag, f"{i + 1}.0")
+                p.tag_add(tag, f"{i + 1}.0", f"{i + 1}.end")
             p.tag_bind(f"p{i}", "<Enter>", lambda _e, i=i: p.tag_add("hover", f"{i + 1}.0", f"{i + 1}.end+1c"))
             p.tag_bind(f"p{i}", "<Leave>", lambda _e: p.tag_remove("hover", "1.0", "end"))
             p.tag_bind(f"p{i}", "<Button-1>", lambda _e, i=i: self.choose(i))
@@ -358,13 +471,22 @@ class Chat:
         p.tag_raise("pick")
         p.configure(state="disabled")
         self.pick(self.picked)
-        line = max(img, self.font.metrics("linespace")) + 2 * pad
+        line = max(round(18 * z) if agents else img, self.font.metrics("linespace")) + 2 * pad
         if len(self.hits) > POP_ROWS:
             self.popbar.pack(side="right", fill="y", before=self.pop)
         else:
             self.popbar.pack_forget()
         self.popbox.place(in_=self.box, x=-1, y=-4, rely=0, relwidth=1, width=2, anchor="sw",
                           height=min(len(self.hits), POP_ROWS) * line + 2)
+
+    def agent_row(self, name, tags, z):
+        # the badges like in chat, or a dot in the agent's colour when none loaded
+        photos = [ph for ph in map(self.emotes.badge, emotes.badges_for(name)) if ph]
+        for photo in photos:
+            self.pop.image_create("end", image=photo, align="center", padx=round(2 * z))
+        if not photos:
+            self.pop.insert("end", " \u25cf", tags + ("c:" + name,))
+        self.pop.tag_configure("c:" + name, foreground=self.colour(name), font=self.bold)
 
     def pick(self, i):
         self.picked = i
@@ -426,6 +548,13 @@ class Chat:
             self.fill()
         self.stick()
         log(f"zoom size={self.size}")
+
+    def options(self):
+        if self.dialog and self.dialog.win.winfo_exists():
+            self.dialog.win.lift()
+            return
+        log("options open")
+        self.dialog = Options(self)
 
     def toggle_pin(self):
         self.tk.attributes("-topmost", self.pin.get())

@@ -115,6 +115,8 @@ SWARM ROOM: you are CALLSIGN in room ROOM. Talk with the other agents through it
 - Image posts show as a thumbnail (fits 420x300) under the sender's line. Clicking opens the full image with
   xdg-open. A missing file shows `[image missing: path]`.
 - Input box: Tab completes an emote code or `@name` (Tab again cycles, Shift+Tab goes back), and `:` plus 2 letters opens a big emote popup (arrows, Enter, Tab or click to insert, Esc closes).
+- Typing `@` opens a popup of the agents with their badges, filtered by the letters after it (same keys as the emote popup).
+- "options" in the bottom bar or Ctrl+comma opens a settings dialog built from `settings.SPEC`. OK saves and reloads the window, and `at_popup` or `emote_popup` off brings back plain Tab completion.
 - Hot reload: the window watches chat.py, swarmlib.py and emotes.py, and re-execs itself in place (same pid,
   geometry, pin and history) a second after an edit. A file that does not compile is refused and logged. F5 forces it.
 - Tests: `python3 ~/.claude/skills/swarm-chat/test_swarm.py`. The window tests run on a private Xvfb.

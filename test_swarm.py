@@ -530,6 +530,53 @@ class TestSettings(unittest.TestCase):
         self.addCleanup(os.environ.pop, "SWARM_CONFIG")
         self.assertEqual(settings.path(), self.path)
 
+    def extra_rows(self):
+        import settings
+        rows = {"zz_ratio": (0.5, "Zebra", "A ratio"), "zz_name": ("x", "Zebra", "A name")}
+        settings.SPEC.update(rows)
+        settings.DEFAULTS.update({k: v[0] for k, v in rows.items()})
+        self.addCleanup(lambda: [(settings.SPEC.pop(k), settings.DEFAULTS.pop(k)) for k in rows])
+
+    def test_pages_come_from_spec(self):
+        import settings
+        self.extra_rows()
+        got = settings.pages()
+        self.assertEqual(list(got)[:4], ["Images", "Mentions", "Emotes", "Code"])
+        self.assertEqual(got["Mentions"][:2], ["mention_hover", "at_popup"])
+        self.assertEqual(got["Zebra"], ["zz_ratio", "zz_name"])
+        self.assertEqual(sorted(k for keys in got.values() for k in keys), sorted(settings.SPEC))
+
+    def test_control_text_round_trips(self):
+        import settings
+        self.extra_rows()
+        for key, value in settings.DEFAULTS.items():
+            raw = value if type(value) is bool else str(value)
+            self.assertEqual(settings.coerce(key, raw), value, key)
+        self.assertEqual(settings.coerce("image_hover_max", " 640 "), 640)
+        self.assertEqual(settings.coerce("zz_ratio", "0.25"), 0.25)
+        self.assertEqual(settings.coerce("zz_name", "two words"), "two words")
+        for bad in ("", "abc", "2.5"):
+            self.assertIsNone(settings.coerce("image_hover_max", bad), bad)
+        self.assertIsNone(settings.coerce("zz_ratio", "half"))
+
+
+class TestAtHits(unittest.TestCase):
+    def test_bare_at_lists_every_agent(self):
+        import chat
+        self.assertEqual(chat.at_hits("", {"bob", "Ada", "otter"}), ["@Ada", "@bob", "@otter"])
+
+    def test_letters_filter_prefix_then_substring(self):
+        import chat
+        agents = {"ada", "bix", "bob", "otter", "rob"}
+        self.assertEqual(chat.at_hits("b", agents), ["@bix", "@bob", "@rob"])
+        self.assertEqual(chat.at_hits("BO", agents), ["@bob"])
+        self.assertEqual(chat.at_hits("t", agents), ["@otter"])
+        self.assertEqual(chat.at_hits("zz", agents), [])
+
+    def test_capped(self):
+        import chat
+        self.assertEqual(len(chat.at_hits("", {f"a{i}" for i in range(50)})), chat.POP_CAP)
+
 
 class TestBadges(unittest.TestCase):
     def test_job_badges(self):
@@ -1192,6 +1239,7 @@ class TestWindow(unittest.TestCase):
 
     def test_tab_completes_emotes_and_names(self):
         self.qx_fixture(0)
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"at_popup": False, "emote_popup": False}))
         self.start()
         for who in ("ada", "bix", "bob"):
             self.post(who, f"{who} checking in")
@@ -1222,6 +1270,119 @@ class TestWindow(unittest.TestCase):
         self.keys("Tab")
         self.type("!")
         self.sent("nothing!", 6)
+        self.type(":qx @a")
+        self.keys("Tab")
+        self.sent(":qx @ada", 7)
+        self.assertNotIn("[chat] popup", self.wlog())
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_at_popup(self):
+        self.start()
+        for who in ("ada", "bix", "bob", "otter"):
+            self.post(who, f"{who} checking in")
+        wait_for(lambda: "shown otter: otter checking in" in self.wlog(), 5, "senders shown")
+        self.focus()
+        self.type("hey @")
+        wait_for(lambda: "[chat] popup query=@ shown=4 top=@ada,@bix,@bob" in self.wlog(), 5, "popup for a bare @")
+        time.sleep(0.5)
+        im, box = self.popup_shot("swarm-at-popup.png")
+        px = im.load()
+        entry = [y for y in range(im.height) if px[100, y] == (0x24, 0x24, 0x24)]
+        picked = [y for y in range(im.height) if px[400, y] == (0x3a, 0x3a, 0x3a)]
+        self.assertTrue(entry and picked and max(picked) < min(entry), "picked row above the input box")
+        teal = [p for p in box(lambda c: c == (0, 163, 163)) if min(picked) <= p[1] <= max(picked)]
+        self.assertGreater(len(teal), 100, "the picked row shows the clanker badge")
+        turbo = [p for p in box(lambda c: c == (120, 120, 120)) if max(picked) < p[1] < min(entry)]
+        self.assertGreater(len(turbo), 300, "otter's row shows its job badge")
+        self.type("b")
+        wait_for(lambda: "[chat] popup query=@b shown=2 top=@bix,@bob" in self.wlog(), 5, "filtered to b")
+        self.type("o")
+        wait_for(lambda: "[chat] popup query=@bo shown=1 top=@bob" in self.wlog(), 5, "filtered to bo")
+        self.keys("Return")
+        self.assertIn("[chat] popup closed", self.wlog())
+        self.type("hi")
+        self.sent("hey @bob hi", 1)
+        self.type("@t")
+        wait_for(lambda: "[chat] popup query=@t shown=1 top=@otter" in self.wlog(), 5, "substring match")
+        self.keys("Tab")
+        self.type("and @")
+        wait_for(lambda: self.wlog().count("[chat] popup query=@ shown=4") == 3, 5, "bare @ again")
+        self.keys("Down", "Down", "Return")
+        self.sent("@otter and @bob", 2)
+        self.type("@a")
+        wait_for(lambda: "[chat] popup query=@a " in self.wlog(), 5, "popup for @a")
+        self.keys("Escape")
+        self.type("x")
+        self.sent("@ax", 3)
+        self.assertNotIn("Traceback", self.wlog())
+
+    def options_window(self):
+        wait_for(lambda: window_ids(self.x.display, "swarm options"), 5, "options window")
+        return window_ids(self.x.display, "swarm options")[0]
+
+    def click(self, wid, x, y):
+        xenv = dict(os.environ, DISPLAY=self.x.display)
+        geo = subprocess.run(["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True,
+                             env=xenv, timeout=10).stdout
+        g = dict(line.split("=") for line in geo.split())
+        w, h = int(g["WIDTH"]), int(g["HEIGHT"])
+        subprocess.run(["xdotool", "mousemove", "--window", wid, str(x % w), str(y % h), "click", "1"], env=xenv,
+                       timeout=10)
+        time.sleep(0.3)
+
+    def test_options_dialog(self):
+        self.qx_fixture(0)
+        self.start()
+        self.post("ada", "hello")
+        wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
+        pid = chat_pid(self.pgid)
+        cfg = Path(self.env["SWARM_CONFIG"])
+        main = window_ids(self.x.display, "swarm: g")[0]
+        self.click(main, -64, -28)
+        wait_for(lambda: "[chat] options open" in self.wlog(), 5, "options opened by the bar label")
+        opts = self.options_window()
+        time.sleep(0.5)
+        self.shot(str(Path(SHOT).with_name("swarm-options-images.png")))
+        self.keys("Escape")
+        wait_for(lambda: not window_ids(self.x.display, "swarm options"), 5, "Esc cancels")
+        self.focus()
+        self.keys("ctrl+comma")
+        wait_for(lambda: self.wlog().count("[chat] options open") == 2, 5, "options opened by Ctrl+comma")
+        opts = self.options_window()
+        self.keys("Down")
+        wait_for(lambda: "[chat] options page=Mentions" in self.wlog(), 5, "Mentions page")
+        self.keys("Tab", "space")
+        self.assertFalse(cfg.exists(), "nothing written before Apply")
+        self.click(opts, -50, -22)
+        wait_for(lambda: cfg.exists(), 5, "Apply writes the config")
+        self.assertIs(json.loads(cfg.read_text())["mention_hover"], False)
+        self.assertIn(f"[chat] options saved keys=mention_hover path={cfg}", self.wlog())
+        self.click(opts, 40, 55)
+        wait_for(lambda: "[chat] options page=Emotes" in self.wlog(), 5, "Emotes page by click")
+        time.sleep(0.3)
+        self.shot(str(Path(SHOT).with_name("swarm-options-emotes.png")))
+        self.keys("Tab", "space")
+        self.click(opts, -150, -22)
+        wait_for(lambda: not window_ids(self.x.display, "swarm options"), 5, "Cancel closes")
+        self.assertIs(json.loads(cfg.read_text())["emote_popup"], True, "Cancel writes nothing")
+        self.focus()
+        self.keys("ctrl+comma")
+        opts = self.options_window()
+        self.keys("Down")
+        wait_for(lambda: self.wlog().count("[chat] options page=Mentions") == 2, 5, "Mentions page again")
+        self.click(opts, 110, -22)
+        self.click(opts, -50, -22)
+        wait_for(lambda: json.loads(cfg.read_text())["mention_hover"] is True, 5, "reset to defaults applied")
+        self.assertIn("[chat] options saved keys=mention_hover", self.wlog().split("options page=Mentions")[-1])
+        self.keys("Down", "Tab", "space", "Return")
+        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "ready after OK reloads")
+        self.assertIn("[chat] reloaded file=options", self.wlog())
+        self.assertIs(json.loads(cfg.read_text())["emote_popup"], False, "OK applies")
+        self.assertEqual(chat_pid(self.pgid), pid, "same pid after the reload")
+        self.focus()
+        self.type(":qx")
+        time.sleep(0.5)
+        self.assertNotIn("[chat] popup", self.wlog())
         self.assertNotIn("Traceback", self.wlog())
 
     def popup_shot(self, name):

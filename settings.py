@@ -39,3 +39,21 @@ def save(file, values):
     tmp = file.with_suffix(".tmp")
     tmp.write_text(json.dumps({k: values[k] for k in DEFAULTS if k in values}, indent=1))
     os.replace(tmp, file)
+
+
+def pages():
+    out = {}
+    for key, (_, page, _) in SPEC.items():
+        out.setdefault(page, []).append(key)
+    return out
+
+
+def coerce(key, raw):
+    # text from an options control back to the setting's type, None when it does not parse
+    kind = type(DEFAULTS[key])
+    if kind is bool:
+        return bool(raw)
+    try:
+        return kind(raw.strip() if kind is not str else raw)
+    except ValueError:
+        return None
