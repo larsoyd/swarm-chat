@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -1240,9 +1241,9 @@ class TestChoiceDialog(unittest.TestCase):
     def test_choice_setting_is_a_dropdown(self):
         root = tempfile.mkdtemp(prefix="swarm-choice-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with Xvfb() as x:
+        with gui_display() as display:
             r = subprocess.run([sys.executable, "-c", CHOICE_DIALOG], capture_output=True, text=True, timeout=30,
-                               cwd=HERE, env=gui_env(root, x.display))
+                               cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         import chat
         got = json.loads(r.stdout.splitlines()[-1])
@@ -1278,8 +1279,8 @@ class TestNamedBossWindow(unittest.TestCase):
     def test_window_uses_the_boss_name(self):
         root = tempfile.mkdtemp(prefix="swarm-named-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with Xvfb() as x:
-            env = gui_env(root, x.display)
+        with gui_display() as display:
+            env = gui_env(root, display)
             Path(env["SWARM_CONFIG"]).write_text(json.dumps({"boss_name": "Chief_9", "chat_delay": False}))
             r = subprocess.run([sys.executable, "-c", NAMED_BOSS_WINDOW, str(Path(root, "g"))], capture_output=True,
                                text=True, timeout=30, cwd=HERE, env=env)
@@ -1357,9 +1358,9 @@ class TestBrowseOwnBadge(unittest.TestCase):
         root = tempfile.mkdtemp(prefix="swarm-browse-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         own = str(Path(root, "me.png"))
-        with Xvfb() as x:
+        with gui_display() as display:
             r = subprocess.run([sys.executable, "-c", BROWSE_DIALOG, own], capture_output=True, text=True, timeout=30,
-                               cwd=HERE, env=gui_env(root, x.display))
+                               cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout.splitlines()[-1])
         self.assertEqual(got["label"], "Browse...")
@@ -1375,9 +1376,9 @@ class TestBadgeChoiceDialog(unittest.TestCase):
         import settings
         root = tempfile.mkdtemp(prefix="swarm-badge-choice-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with Xvfb() as x:
+        with gui_display() as display:
             r = subprocess.run([sys.executable, "-c", BADGE_DIALOG], capture_output=True, text=True, timeout=30,
-                               cwd=HERE, env=gui_env(root, x.display))
+                               cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout.splitlines()[-1])
         jobs = {b: "blank36" if b in ("none", "glitchcon") else b for b in settings.CHOICES["boss_badge"]}
@@ -1441,9 +1442,9 @@ class TestOptionsLayout(unittest.TestCase):
     def layout(self, size):
         root = tempfile.mkdtemp(prefix="swarm-options-layout-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with Xvfb() as x:
+        with gui_display() as display:
             r = subprocess.run([sys.executable, "-c", OPTIONS_LAYOUT, str(size)], capture_output=True, text=True,
-                               timeout=30, cwd=HERE, env=gui_env(root, x.display))
+                               timeout=30, cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout.splitlines()[-1])
 
@@ -1857,9 +1858,11 @@ class TestBadges(unittest.TestCase):
         import emotes
         import settings
         own = self.own_png()
+        typed = own.parent / ".." / own.parent.name / own.name
         for bot in ("none", "pixel"):
-            cfg = dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(own))
-            self.assertEqual(emotes.badges_for("boss", cfg), ["broadcaster", str(own)])
+            cfg = dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(typed))
+            # the setting is stored as typed, badges use the real path
+            self.assertEqual(emotes.badges_for("boss", cfg), ["broadcaster", str(own.resolve())])
         self.assertEqual([emotes.badge_source(str(own), px) for px in (18, 72)], [str(own)] * 2)
 
     def test_missing_or_broken_own_image_falls_back_to_the_variant(self):
@@ -1876,7 +1879,7 @@ class TestBadges(unittest.TestCase):
                     got = emotes.badges_for("boss", dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(path)))
                 self.assertEqual(got, want, (path.name, bot))
             # one line per file, not one per chat line
-            lines = re.findall(rf"\[badge\] own image unreadable path={re.escape(str(path))} err=\w+", err.getvalue())
+            lines = re.findall(rf"\[badge\] own image unreadable path={re.escape(str(path.resolve()))} err=\w+", err.getvalue())
             self.assertEqual(len(lines), 1, err.getvalue())
 
     def test_badge_source_by_size(self):
@@ -1981,6 +1984,16 @@ class Xvfb:
     def __exit__(self, *exc):
         os.killpg(self.pgid, signal.SIGTERM)
         self.proc.wait(timeout=10)
+
+
+@contextmanager
+def gui_display():
+    # windows and macos open real windows, linux gets a private xvfb
+    if swarmlib.WINDOWS or swarmlib.MACOS:
+        yield ""
+        return
+    with Xvfb() as x:
+        yield x.display
 
 
 def gui_env(root, display):
