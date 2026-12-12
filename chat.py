@@ -1123,8 +1123,11 @@ class Chat:
         self.text.tag_add(tag, "end-2c")
         self.text.tag_bind(tag, "<Button-1>", lambda _e: self.open(path))
 
-    def open(self, path):
+    def open(self, path, portal=True):
         opener = os.environ.get("SWARM_OPEN", "startfile" if lib.WINDOWS else "open" if lib.MACOS else "xdg-open")
+        if portal and opener == "xdg-open" and "://" not in path:
+            threading.Thread(target=self.hand_over, args=(path,), daemon=True).start()
+            return
         if opener == "startfile":
             os.startfile(path)
         else:
@@ -1140,8 +1143,32 @@ class Chat:
         elif kind == "commit" and self.cfg["click_commits"]:
             threading.Thread(target=self.browse, args=(target,), daemon=True).start()
 
+    def hand_over(self, path):
+        if self.portal("OpenFile", path):
+            self.open(path, portal=False)
+
+    def portal(self, method, path):
+        # the call as xdg-open makes it, the portal takes over once it hands back a request
+        try:
+            fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+            try:
+                proc = lib.spawn(["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+                                  "--object-path", "/org/freedesktop/portal/desktop", "--method",
+                                  f"org.freedesktop.portal.OpenURI.{method}", "--timeout", "5", "", str(fd), "{}"],
+                                 10, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, pass_fds=(fd,))
+                why = proc.communicate(timeout=15)[1].strip()
+                code = proc.returncode
+            finally:
+                os.close(fd)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            code, why = type(e).__name__, str(e)
+        log(f"open kind=portal method={method} path={path} code={code}" + (f" why={why}" if code else ""))
+        return code
+
     def reveal(self, path):
-        # the file manager selects the file, its folder opens when that fails
+        # the portal or the file manager selects the file, its folder opens when that fails
+        if not (lib.WINDOWS or lib.MACOS or "SWARM_OPEN" in os.environ) and self.portal("OpenDirectory", path) == 0:
+            return
         if lib.WINDOWS:
             argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", EXPLORER_SELECT]
         elif lib.MACOS:
@@ -1153,7 +1180,7 @@ class Chat:
         err = ""
         try:
             if lib.WINDOWS:
-                # started detached, powershell exited 0 without running the script
+                # a detached powershell exits 0 without running the script
                 env = dict(os.environ, SWARM_REVEAL_DIR=str(path.parent), SWARM_REVEAL_NAME=path.name)
                 r = subprocess.run([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], env=env,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,

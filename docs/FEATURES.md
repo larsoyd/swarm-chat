@@ -74,7 +74,7 @@ and type. A word longer than the cap is split hard. Nothing is lost, and an imag
 ## Images
 
 - `swarm post --image FILE` shows a thumbnail (fits 420x300) under the sender's line. GIF and WebP animate.
-- Clicking a thumbnail opens the full image (`xdg-open` on Linux).
+- Clicking a thumbnail opens the full image (the desktop portal on Linux, `xdg-open` when its call fails).
 - A missing file shows `[image missing: path]`.
 
 ## Window keys
@@ -126,7 +126,9 @@ the background thread continues with the next lookup.
   message are looked up, 0 turns it off. Emote codes and URLs are skipped.
 - A link is underlined once its lookup finds something. Unknown names stay plain text.
 - Clicking a file name or definition selects its file in the file manager (`click_files`). On Linux this is the
-  FileManager1 D-Bus call through `gdbus`, and the folder opens when that fails. On Windows it is `explorer /select`.
+  desktop portal's OpenURI.OpenDirectory, which shows the file in the file manager. When that call fails it
+  falls back to the FileManager1 D-Bus call through `gdbus`, then to opening the folder. Local files and folders
+  open through OpenURI.OpenFile, links still go to `xdg-open`. On Windows it is `explorer /select`.
   On macOS, `open -R` selects the file in Finder.
 - Clicking a commit opens its GitHub page when `origin` is on GitHub and an `origin/` branch holds the commit
   (`click_commits`). Otherwise the window writes `commit-SHORT.patch` (the `git show` stat and patch, up to 400

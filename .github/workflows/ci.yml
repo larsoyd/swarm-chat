@@ -31,7 +31,8 @@ jobs:
         timeout-minutes: 5
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils imagemagick fonts-liberation
+          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils imagemagick fonts-liberation \
+            xdg-desktop-portal dbus-daemon libglib2.0-bin python3-gi shared-mime-info
           python -m pip install "pillow==$PILLOW" ruff==0.17.6
       - name: Versions
         run: python -c "import sys, tkinter, PIL; print('python', sys.version.split()[0], 'tk', tkinter.Tcl().eval('info patchlevel'), 'pillow', PIL.__version__)"
