@@ -1118,7 +1118,8 @@ class Chat:
     def reveal(self, path):
         # the file manager selects the file, its folder opens when that fails
         if lib.WINDOWS:
-            argv = ["explorer", f"/select,{path}"]
+            # a quoted "/select,path" opens Documents, so the path goes in its own argument
+            argv = ["explorer", "/select,", str(path)]
         elif lib.MACOS:
             argv = ["open", "-R", str(path)]
         else:
@@ -1126,13 +1127,15 @@ class Chat:
             argv = ["gdbus", "call", "--session", "--dest", fm, "--object-path", "/org/freedesktop/FileManager1",
                     "--method", fm + ".ShowItems", f"['{path.as_uri()}']", ""]
         try:
+            # explorer shows Documents for a missing file and exits 1 either way
+            if lib.WINDOWS and not path.exists():
+                raise FileNotFoundError(path)
             code = lib.spawn([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], 10, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL).wait(15)
         except (OSError, subprocess.TimeoutExpired) as e:
             code = type(e).__name__
         log(f"open kind=file path={path} with={argv[0]} code={code}")
-        # explorer exits 1 even when it worked
-        if code and not lib.WINDOWS:
+        if code and not (lib.WINDOWS and code == 1):
             self.open(str(path.parent))
 
     def browse(self, sha):
