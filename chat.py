@@ -119,19 +119,20 @@ def log(msg):
     print(f"[chat] {msg}", file=sys.stderr, flush=True)
 
 
-# selects the file once explorer's view of its folder shows it, non-zero when it never does
+# selects the file once explorer lists it, 3 means the deadline passed with the folder open
 EXPLORER_SELECT = r"""
 $ErrorActionPreference = 'Stop'
 $shell = New-Object -ComObject Shell.Application
-$folder = $shell.NameSpace([IO.Path]::GetDirectoryName($env:SWARM_REVEAL))
-$item = $folder.ParseName([IO.Path]::GetFileName($env:SWARM_REVEAL))
+$folder = $shell.NameSpace($env:SWARM_REVEAL_DIR)
+if (-not $folder) { exit 2 }
+$item = $folder.ParseName($env:SWARM_REVEAL_NAME)
 if (-not $item) { exit 2 }
 $dir = $folder.Self.Path
 $on = { @($shell.Windows() | Where-Object { try { $_.Document.Folder.Self.Path -eq $dir } catch { $false } }) }
 if (-not (& $on)) { $shell.Open($dir) }
 $kept = 0; $deadline = (Get-Date).AddSeconds(8)
 while ($kept -lt 2) {
-  if ((Get-Date) -gt $deadline) { exit 1 }
+  if ((Get-Date) -gt $deadline) { exit 3 }
   Start-Sleep -Milliseconds 250
   $w = (& $on) | Select-Object -Last 1
   $sel = @()
@@ -1153,9 +1154,10 @@ class Chat:
         try:
             if lib.WINDOWS:
                 # started detached, powershell exited 0 without running the script
-                r = subprocess.run(argv, env=dict(os.environ, SWARM_REVEAL=str(path)), stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=15,
-                                   creationflags=subprocess.CREATE_NO_WINDOW)
+                env = dict(os.environ, SWARM_REVEAL_DIR=str(path.parent), SWARM_REVEAL_NAME=path.name)
+                r = subprocess.run([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                   text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
                 code, err = r.returncode, " ".join(r.stderr.split())[-200:]
             else:
                 code = lib.spawn([os.environ.get("SWARM_OPEN", argv[0]), *argv[1:]], 10, stdout=subprocess.DEVNULL,
@@ -1163,7 +1165,8 @@ class Chat:
         except (OSError, subprocess.TimeoutExpired) as e:
             code = type(e).__name__
         log(f"open kind=file path={path} with={argv[0]} code={code}" + (f" err={err!r}" if err else ""))
-        if code:
+        # 3 means explorer already shows the folder
+        if code and not (lib.WINDOWS and code == 3):
             self.open(str(path.parent))
 
     def browse(self, sha):

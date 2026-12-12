@@ -559,6 +559,13 @@ class TestRealOpen(unittest.TestCase):
         thread.start()
         return thread
 
+    def odd_names(self):
+        # quotes and a subexpression must reach the shell as plain names
+        paths = [self.png, self.dir / "it's here.png", self.dir / "$(calc).png"]
+        for path in paths[1:]:
+            shutil.copy(self.png, path)
+        return paths
+
     def poll(self, probe, what, secs=20):
         deadline = time.monotonic() + secs
         while True:
@@ -651,13 +658,17 @@ class TestRealOpen(unittest.TestCase):
 
     @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
     def test_windows_reveal_selects_file_in_its_folder(self):
-        probe = self.explorer(self.dir, selected=self.png)
-        self.reveal(self.png)
-        self.poll(probe, "explorer window with the file selected")
+        calc = "@(Get-Process -Name calc, CalculatorApp, win32calc -ErrorAction SilentlyContinue).Count"
+        before, err = self.powershell(calc)
+        for path in self.odd_names():
+            probe = self.explorer(self.dir, selected=path)
+            self.reveal(path)
+            self.poll(probe, f"explorer window with {path.name} selected")
+        self.assertEqual(self.powershell(calc), (before, err), "a file name ran a command")
 
     @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
-    def test_windows_reveal_hidden_file_falls_back_to_its_folder(self):
-        # explorer never lists a hidden file, so the selection cannot happen and the folder opens instead
+    def test_windows_reveal_hidden_file_leaves_its_folder_open(self):
+        # explorer never lists a hidden file, so the deadline passes with the folder already open
         import ctypes
         self.assertTrue(ctypes.windll.kernel32.SetFileAttributesW(str(self.png), 2), "hide the file")
         probe = self.explorer(self.dir)
@@ -667,9 +678,9 @@ class TestRealOpen(unittest.TestCase):
             thread.join(30)
         self.assertFalse(thread.is_alive(), "reveal still running after 30s")
         print(err.getvalue(), file=sys.stderr, end="", flush=True)
-        self.assertRegex(err.getvalue(), r"\[chat\] open kind=file .* with=powershell code=(?!0\b)")
-        self.assertIn(f"[chat] open path={self.dir} with=startfile", err.getvalue())
-        self.poll(probe, "explorer window on the folder after the fallback")
+        self.assertRegex(err.getvalue(), r"\[chat\] open kind=file .* with=powershell code=3\b")
+        self.assertNotIn("with=startfile", err.getvalue())
+        self.poll(probe, "explorer window on the folder after the deadline")
 
     @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
     def test_windows_reveal_missing_file_opens_its_folder(self):
@@ -714,9 +725,10 @@ class TestRealOpen(unittest.TestCase):
 
     @unittest.skipUnless(swarmlib.MACOS, "finder")
     def test_macos_reveal_selects_file_in_finder(self):
-        probe = self.finder(FINDER_SELECTION, self.png)
-        self.reveal(self.png)
-        self.poll(probe, "finder selection of the file")
+        for path in self.odd_names():
+            probe = self.finder(FINDER_SELECTION, path)
+            self.reveal(path)
+            self.poll(probe, f"finder selection of {path.name}")
 
     @unittest.skipUnless(swarmlib.MACOS, "finder")
     def test_macos_reveal_missing_file_opens_its_folder(self):
