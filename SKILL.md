@@ -160,11 +160,18 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
   xdg-open. A missing file shows `[image missing: path]`.
 - Hovers: an image shows full size (up to `image_hover_max` px), an @mention shows the message it replies to, and
   `code`, file names (`chat.py:412`) or commit hashes show file lines, the commit or the `def`/`class` line from the
-  git top level of the dir `start` ran in.
-- Input box: Tab completes an emote code or `@name` (Tab again cycles, Shift+Tab goes back), and `:` plus 2 letters opens a big emote popup (arrows, Enter, Tab or click to insert, Esc closes).
+  git top level of the dir `start` ran in. Bare snake_case, `name()` or `a.b.c` names in plain text link to their
+  `def` when one exists (first `bare_names` per message). Backticked code shows as small monospace chips, commands
+  in shell colours. Clicking a file selects it in the file manager. Clicking a commit opens its GitHub page when an
+  `origin/` branch has it, else a `commit-SHORT.patch` file in the room dir.
+- Agent lines show after a short typing delay (`chat_delay`, `chat_delay_min_ms`, `chat_delay_max_ms`). THE_BOSS
+  lines and the replay on start are instant.
+- Input box: wraps and grows up to 4 lines. Ctrl+A, Ctrl+Backspace/Delete, Ctrl+Z/Y work. Tab completes an emote code or `@name` (Tab again cycles, Shift+Tab goes back), and `:` plus 2 letters opens a big emote popup (arrows, Enter, Tab or click to insert, Esc closes).
 - Typing `@` opens a popup of the agents with their badges, names starting with the typed letters first (same keys as the emote popup).
 - The gear in the bottom bar or Ctrl+comma opens the options dialog, built from `settings.SPEC`. OK saves to the settings
   file (see Tuning) and reloads the window. With `at_popup` or `emote_popup` off, Tab completion still works.
-- Hot reload: the window watches chat.py, swarmlib.py, emotes.py, settings.py and hover.py, and re-execs itself in place (same pid,
-  geometry, pin and history) a second after an edit. A file that does not compile is refused and logged. F5 forces it.
+- Hot reload: the window watches chat.py, swarmlib.py, emotes.py, settings.py and hover.py, and a second after an edit
+  rebuilds itself in place on the same window (same pid, pin and history). If that fails it re-execs with the same
+  geometry. A file that does not compile is refused and logged. F5 forces it.
+- `start` and `protocol` print the swarm command quoted for the shell: `& "path"` in PowerShell, quoted path in Git Bash.
 - Run `python3 test_swarm.py` from the source directory. The window tests run on a private Xvfb.
