@@ -1411,6 +1411,8 @@ for page, keys in settings.pages().items():
             mb = [w for w in widgets if w.winfo_class() == "Menubutton"][list(chat.BADGE_CHOICES).index(key)]
             need = max(dialog.font.measure(v) for v in settings.CHOICES[key]) + side
             out.setdefault("dropdowns", {})[key] = [mb.winfo_reqwidth(), mb.winfo_width(), need]
+            out.setdefault("starts", {})[key] = [str(mb.cget("anchor")), mb.winfo_rootx(),
+                                                 root.tk.call("image", "width", mb.cget("image"))]
 print(json.dumps(out))
 """
 
@@ -1447,6 +1449,10 @@ class TestOptionsLayout(unittest.TestCase):
             self.assertLessEqual(p["label_right"], p["control_x"], f"{page} labels stay left of the controls")
         for key, (req, actual, need) in got["dropdowns"].items():
             self.assertGreaterEqual(min(req, actual), need, f"size={size} {key} fits its longest choice and badge")
+        # badge and name start at one x in every badge row, whatever is picked
+        starts = got["starts"]
+        self.assertEqual({a for a, _, _ in starts.values()}, {"w"}, f"size={size} badge dropdowns anchor west {starts}")
+        self.assertEqual(len({(x, w) for _, x, w in starts.values()}), 1, f"size={size} badges start in line {starts}")
 
     def test_every_row_fits_at_the_default_font(self):
         self.check(11)

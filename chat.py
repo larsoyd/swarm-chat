@@ -524,7 +524,7 @@ class Options:
         box.blank = tk.PhotoImage(width=round(18 * self.chat.size / BASE_PT), height=1)
         # with an image tk reads width as pixels, so leave room for the longest name and its badge
         box.configure(width=max(self.font.measure(v) for v in settings.CHOICES[key]) + box.blank.width() +
-                      box.winfo_pixels(box["padx"]))
+                      box.winfo_pixels(box["padx"]), anchor="w")
         for i, v in enumerate(settings.CHOICES[key]):
             box["menu"].entryconfigure(i, image=photos.get(v) or box.blank, compound="left")
         # the button always carries an image, without one tk would read the width as characters
