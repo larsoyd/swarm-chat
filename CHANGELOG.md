@@ -15,6 +15,7 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
   THE_BOSS lines and the replay are instant.
 - Hot reload rebuilds the chat in place on the same window and pid, with a re-exec fallback.
 - The input box wraps and grows up to 4 lines, with Ctrl+A, word delete, undo and redo.
+- Emoji show as colour pictures instead of black and white glyphs (`emoji_images`).
 - `swarm post` warns on stderr when it cuts a post at 400 chars.
 - `swarm start` and `swarm protocol` print the swarm command quoted for Git Bash or PowerShell.
 - The protocol caps blocking tool calls at 30 seconds, asks for backticked commands, and prefers headless

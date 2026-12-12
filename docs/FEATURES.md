@@ -60,6 +60,8 @@ Posts are cut at 400 chars with a `[cut N chars]` note, and `swarm post` warns o
 - Animated emotes play, up to the last 60 distinct ones. Zero-width emotes stack on the emote before them.
 - Codes are case-sensitive and must stand alone. Punctuation stuck to a code still works (`Kappa,` and `(LUL)`).
 - Offline, codes stay plain text and `window.log` gets an `[emotes]` line.
+- Emoji show as colour pictures at emote size, drawn from the system colour emoji font or else fetched from Twemoji
+  (`emoji_images`). Copying a line gives back the emoji and emote codes.
 - `swarm emotes --grep X` lists the codes the window knows, with their source.
 
 ## Images
@@ -158,6 +160,7 @@ and are cached.
 | `mention_hover` | Mentions | true | | Hovering an @mention shows the message it replies to |
 | `at_popup` | Mentions | true | | Typing @ opens a list of agents |
 | `emote_popup` | Emotes | true | | Typing : and two letters opens the emote list |
+| `emoji_images` | Emotes | true | | Show emoji as colour pictures |
 | `code_style` | Code | true | | Backticked code shows as monospace chips, commands in shell colours |
 | `code_hover` | Code | true | | Hovering code, file names or commits shows their context |
 | `bare_names` | Code | 6 | 0 to 20 | Most bare code names per message looked up as definitions, 0 for none |

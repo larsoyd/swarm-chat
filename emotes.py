@@ -2,10 +2,12 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
 from collections import OrderedDict
+from functools import cache
 from itertools import islice
 from pathlib import Path
 
@@ -249,6 +251,74 @@ def group(text, codes):
         else:
             out.append((piece, (piece,) if hit else None))
     return out
+
+
+# emoji presentation by default, other symbols only become emoji with a trailing fe0f
+PRESENT = ("\u231A\u231B\u23E9-\u23EC\u23F0\u23F3\u25FD\u25FE\u2614\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA\u26AB"
+           "\u26BD\u26BE\u26C4\u26C5\u26CE\u26D4\u26EA\u26F2\u26F3\u26F5\u26FA\u26FD\u2705\u270A\u270B\u2728\u274C"
+           "\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B\u2B1C\u2B50\u2B55\U0001F000-\U0001FAFF")
+MODS = "[\uFE0F\U0001F3FB-\U0001F3FF\U000E0020-\U000E007F]*"
+ONE = (f"(?:[\U0001F1E6-\U0001F1FF]{{2}}|[0-9#*]\uFE0F?\u20E3|(?:[{PRESENT}]|[\u00A9\u00AE\u2000-\u3300](?=\uFE0F))"
+       f"{MODS})")
+EMOJI = re.compile(f"{ONE}(?:\u200D[\u2000-\u3300\U0001F000-\U0001FAFF]{MODS})*")
+TWEMOJI = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/{}.png"
+FONTS = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+         "C:/Windows/Fonts/seguiemj.ttf"]
+
+
+def emoji_split(text):
+    out, last = [], 0
+    for m in EMOJI.finditer(text):
+        out += [(text[last:m.start()], False)] * (m.start() > last) + [(m[0], True)]
+        last = m.end()
+    return out + [(text[last:], False)] * (last < len(text))
+
+
+def emoji_font():
+    try:
+        r = subprocess.run(["fc-match", "-f", "%{file}\n%{color}", "emoji:color=true"], capture_output=True,
+                           text=True, timeout=5)
+        path, colour = r.stdout.partition("\n")[::2]
+        if colour == "True":
+            return path
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return next((f for f in FONTS if Path(f).is_file()), None)
+
+
+@cache
+def truetype(path):
+    # bitmap colour fonts only open at their one strike size
+    from PIL import ImageFont
+    return ImageFont.truetype(path, 109)
+
+
+def render_emoji(seq, height, font):
+    # the font's own cell keeps every emoji the same size, flags included
+    from PIL import Image, ImageDraw
+    face = truetype(font)
+    box = face.getbbox(seq)
+    im = Image.new("RGBA", (box[2], box[3]))
+    ImageDraw.Draw(im).text((0, 0), seq, font=face, embedded_color=True)
+    if not im.getchannel("A").getbbox():
+        raise ValueError(f"font draws nothing for {seq!r}")
+    im = im.crop(box)
+    return im.resize((max(1, round(im.width * height / im.height)), height), Image.LANCZOS)
+
+
+def twemoji_url(seq):
+    # twemoji names drop fe0f except inside zwj sequences
+    cps = [f"{ord(c):x}" for c in seq if "\u200D" in seq or c != "\uFE0F"]
+    return TWEMOJI.format("-".join(cps))
+
+
+def emoji_frames(seq, height, d, font):
+    if font:
+        return [(render_emoji(seq, height, font), 100)]
+    path = image_file(d, twemoji_url(seq))
+    if path is None:
+        raise OSError(f"no twemoji for {seq!r}")
+    return frames(path, height)
 
 
 def image_path(d, url):

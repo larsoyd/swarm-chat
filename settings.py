@@ -10,6 +10,7 @@ SPEC = {
     "mention_hover": (True, "Mentions", "Hovering an @mention shows the message it replies to"),
     "at_popup": (True, "Mentions", "Typing @ opens a list of agents"),
     "emote_popup": (True, "Emotes", "Typing : and two letters opens the emote list"),
+    "emoji_images": (True, "Emotes", "Show emoji as colour pictures"),
     "code_style": (True, "Code", "Style inline code"),
     "code_hover": (True, "Code", "Hovering code, file names or commits shows their context"),
     "bare_names": (6, "Code", "Most bare code names per message looked up as definitions"),

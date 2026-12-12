@@ -115,6 +115,8 @@ class Emotes:
         self.photos, self.frames, self.tags, self.failed, self.gen = {}, {}, {}, set(), 0
         self.urls, self.paths = {}, {}
         self.ticker, self.shown = emotes.Ticker(60), {}
+        self.font = emotes.emoji_font()
+        log(f"emoji source={'font path=' + self.font if self.font else 'twemoji'}")
         threading.Thread(target=self.refresh, daemon=True).start()
         threading.Thread(target=self.work, daemon=True).start()
 
@@ -133,6 +135,10 @@ class Emotes:
                     continue
                 if key[0].startswith("full:"):
                     self.done.put(("img", key, emotes.fit(urls[0], *height, count=1), gen, time.monotonic() - t))
+                    continue
+                if key[0].startswith("emoji:"):
+                    self.done.put(("img", key, emotes.emoji_frames(urls[0], height, self.dir, self.font), gen,
+                                   time.monotonic() - t))
                     continue
                 layers = []
                 for url in urls:
@@ -164,7 +170,8 @@ class Emotes:
     def tag(self, key):
         if key not in self.tags:
             self.tags[key] = f"e{len(self.tags)}"
-            self.request(key, [self.codes[c][0] for c in key])
+            emoji = key[0].startswith("emoji:")
+            self.request(key, [key[0][6:]] if emoji else [self.codes[c][0] for c in key])
         return self.tags[key]
 
     def badge(self, name):
@@ -783,8 +790,16 @@ class Chat:
         if not self.text.tag_ranges("sel"):
             return None
         self.tk.clipboard_clear()
-        self.tk.clipboard_append(self.text.get("sel.first", "sel.last"))
+        self.tk.clipboard_append(self.selected())
         return "break"
+
+    def selected(self):
+        # emotes and emoji copy as the text they replaced
+        em = self.emotes
+        names = {str(em.photos[k]): k[0][6:] if k[0].startswith("emoji:") else " ".join(k)
+                 for k in em.tags if k in em.photos}
+        return "".join(v if kind == "text" else names.get(v.split("#")[0], "")
+                       for kind, v, _ in self.text.dump("sel.first", "sel.last", text=True, image=True))
 
     def show_hint(self):
         if self.typed():
@@ -1174,16 +1189,21 @@ class Chat:
             self.hover.hide("focus")
 
     def plain(self, text):
-        em, out = self.emotes, []
-        for piece, key in emotes.group(text, em.codes):
-            if key is None:
-                out += self.say(piece)
-            elif key in em.photos:
-                out.append((em.photos[key], ()))
-                em.use(key)
-            else:
-                out.append((piece, (em.tag(key),)))
+        out = []
+        for piece, key in emotes.group(text, self.emotes.codes):
+            if key:
+                out.append(self.inline(piece, key))
+                continue
+            for part, hit in emotes.emoji_split(piece) if self.cfg["emoji_images"] else [(piece, False)]:
+                out += [self.inline(part, ("emoji:" + part,))] if hit else self.say(part)
         return out
+
+    def inline(self, piece, key):
+        em = self.emotes
+        if key in em.photos:
+            em.use(key)
+            return em.photos[key], ()
+        return piece, (em.tag(key),)
 
     def swap_in(self, tag, photo):
         t = self.text

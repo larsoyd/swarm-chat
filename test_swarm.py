@@ -490,6 +490,52 @@ class TestEmotes(unittest.TestCase):
         self.assertEqual(got, [("PETPET", ("PETPET",)), (" hi ", None), ("Clap PETPET IceCold", ("Clap", "PETPET", "IceCold")),
                                (" yo ", None), ("Clap  PETPET", ("Clap", "PETPET"))])
 
+    def test_emoji_split_sequences_as_one(self):
+        split = self.em.emoji_split
+        fam, thumb, flag, key = "\U0001F468\u200D\U0001F469\u200D\U0001F467", "\U0001F44D\U0001F3FD", "\U0001F1F3\U0001F1F4", "1\uFE0F\u20E3"
+        self.assertEqual(split("hi \U0001F600"), [("hi ", False), ("\U0001F600", True)])
+        self.assertEqual(split(fam + thumb), [(fam, True), (thumb, True)])
+        self.assertEqual(split(f"go {flag}!"), [("go ", False), (flag, True), ("!", False)])
+        self.assertEqual(split(f"press {key} now"), [("press ", False), (key, True), (" now", False)])
+        self.assertEqual(split("plain text, (c) 1 # 2"), [("plain text, (c) 1 # 2", False)])
+        self.assertEqual(split("\u00A9 \u2764 \u2764\uFE0F\u2705"), [("\u00A9 \u2764 ", False), ("\u2764\uFE0F", True),
+                                                                   ("\u2705", True)])
+        self.assertEqual(split("(\U0001F600), Kappa\U0001F525 :tf:"),
+                         [("(", False), ("\U0001F600", True), ("), Kappa", False), ("\U0001F525", True), (" :tf:", False)])
+        self.assertEqual(split(""), [])
+
+    def test_emoji_renders_in_colour_from_the_system_font(self):
+        font = self.em.emoji_font()
+        self.assertIsNotNone(font, "no colour emoji font on this machine")
+        for seq in ("\U0001F600", "\U0001F469\u200D\U0001F4BB", "\U0001F1F3\U0001F1F4", "1\uFE0F\u20E3"):
+            im = self.em.render_emoji(seq, 28, font)
+            self.assertEqual((im.mode, im.height), ("RGBA", 28), seq)
+            self.assertLessEqual(im.width, 32, seq)
+            hsv = im.convert("RGB").convert("HSV").get_flattened_data()
+            alpha = im.getchannel("A").get_flattened_data()
+            vivid = sum(1 for (_, sat, val), a in zip(hsv, alpha) if a > 200 and sat > 120 and val > 120)
+            self.assertGreater(vivid, 28 * 28 // 10, seq)
+        with self.assertRaises(ValueError):
+            self.em.render_emoji("\U0001F650", 28, font)
+
+    def test_twemoji_url(self):
+        url = self.em.twemoji_url
+        base = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/"
+        self.assertEqual(url("\U0001F600"), base + "1f600.png")
+        self.assertEqual(url("\u2764\uFE0F"), base + "2764.png")
+        self.assertEqual(url("1\uFE0F\u20E3"), base + "31-20e3.png")
+        self.assertEqual(url("\U0001F3F3\uFE0F\u200D\U0001F308"), base + "1f3f3-fe0f-200d-1f308.png")
+
+    def test_emoji_frames_fall_back_to_twemoji(self):
+        from PIL import Image
+        seq = "\U0001F600"
+        path = self.em.image_path(self.dir, self.em.twemoji_url(seq))
+        path.parent.mkdir(parents=True)
+        Image.new("RGBA", (72, 72), (250, 200, 0, 255)).save(path, "PNG")
+        got = self.em.emoji_frames(seq, 28, self.dir, None)
+        self.assertEqual([(f.size, f.getpixel((5, 5))) for f, _ in got], [((28, 28), (250, 200, 0, 255))])
+        self.assertEqual(self.em.emoji_frames(seq, 28, self.dir, self.em.emoji_font())[0][0].height, 28)
+
     def test_parse_bttv(self):
         got = self.em.parse_bttv(BTTV)
         self.assertEqual(got["FeelsGoodMan"], ["https://cdn.betterttv.net/emote/aa1/2x.webp", False])
@@ -823,6 +869,8 @@ class TestSettings(unittest.TestCase):
         got = settings.pages()
         self.assertEqual(list(got)[:4], ["Images", "Mentions", "Emotes", "Code"])
         self.assertEqual(got["Mentions"][:2], ["mention_hover", "at_popup"])
+        self.assertEqual(got["Emotes"], ["emote_popup", "emoji_images"])
+        self.assertIs(settings.DEFAULTS["emoji_images"], True)
         self.assertEqual(got["Zebra"], ["zz_ratio", "zz_name"])
         self.assertEqual(sorted(k for keys in got.values() for k in keys), sorted(settings.SPEC))
 
@@ -2194,6 +2242,34 @@ class TestWindow(unittest.TestCase):
         r = subprocess.run([sys.executable, "-c", code], env=dict(self.env, DISPLAY=self.x.display),
                            capture_output=True, text=True, timeout=10)
         return r.stdout
+
+    def vivid(self, im):
+        return sum(1 for _, sat, val in im.convert("HSV").get_flattened_data() if sat > 120 and val > 120)
+
+    def test_emoji_show_as_colour_images(self):
+        cfg = Path(self.env["SWARM_CONFIG"])
+        cfg.write_text(json.dumps({"emoji_images": False}))
+        self.start()
+        self.post("ada", "ship \U0001F600 it")
+        wait_for(lambda: "shown ada:" in self.wlog(), 5, "message")
+        time.sleep(0.5)
+        off = self.vivid(self.shot(f"{self.root}/off.png"))
+        self.assertNotIn("key=emoji:", self.wlog())
+        run("stop", "--room", "g", env=self.env)
+        wait_for(lambda: not pgid_alive(self.pgid), 15, "window exit")
+        cfg.write_text(json.dumps({"emoji_images": True}))
+        self.start()
+        wait_for(lambda: "loaded key=emoji:\U0001F600 frames=1" in self.wlog(), 10, "emoji image")
+        time.sleep(0.5)
+        on = self.vivid(self.shot(str(Path(tempfile.gettempdir(), "swarm-emoji.png"))))
+        self.assertGreater(on - off, 28 * 28 // 4, f"colour pixels off={off} on={on}")
+        self.focus()
+        subprocess.run(["xdotool", "mousemove", "--sync", "5", "20", "mousedown", "1", "mousemove", "--sync", "690",
+                        "20", "mouseup", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        time.sleep(0.3)
+        self.keys("ctrl+c")
+        self.assertIn("ada: ship \U0001F600 it", self.clipboard())
+        self.assertNotIn("Traceback", self.wlog())
 
     def test_select_copy_and_keep_typing(self):
         self.start()
