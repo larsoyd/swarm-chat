@@ -1452,11 +1452,11 @@ def window_ids(display, name):
     return r.stdout.split()
 
 
-def wait_for(cond, secs, what):
-    for _ in range(int(secs * 10)):
+def wait_for(cond, secs, what, every=0.1):
+    for _ in range(int(secs / every)):
         if cond():
             return
-        time.sleep(0.1)
+        time.sleep(every)
     raise AssertionError(f"timeout after {secs}s waiting for {what}")
 
 
@@ -1881,7 +1881,11 @@ class TestWindow(unittest.TestCase):
     def reload_by_f5(self, n):
         wid = window_ids(self.x.display, "swarm: g")[0]
         subprocess.run(["xdotool", "key", "--window", wid, "F5"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
-        wait_for(lambda: self.wlog().count("[chat] ready") == n, 10, f"ready number {n} after F5")
+        self.await_ready(n, f"ready number {n} after F5")
+
+    def await_ready(self, n, what):
+        # keys follow the ready line at once, so a ready logged before the input holds focus loses them
+        wait_for(lambda: self.wlog().count("[chat] ready") == n, 10, what, every=0.002)
 
     def ready_focus(self):
         return re.findall(r"\[chat\] ready .*focus=(\w+)", self.wlog())[-1]
@@ -1927,8 +1931,8 @@ class TestWindow(unittest.TestCase):
         self.focus()
         self.type("draft")
         self.reload_by_f5(2)
-        self.assertEqual(self.ready_focus(), "input", "keys typed after ready reach the input")
         self.sent("draft", 1)
+        self.assertEqual(self.ready_focus(), "input", "keys typed after ready reach the input")
         self.assertNotIn("adjacent source ran", self.wlog())
 
     def test_reload_recovers_failed_build_with_draft(self):
@@ -1944,12 +1948,12 @@ class TestWindow(unittest.TestCase):
         good = source.read_text()
         source.write_text(good.replace("self.build_input(root)", 'self.build_input(root)\n        raise RuntimeError("bad build")'))
         wait_for(lambda: "bad build" in self.wlog(), 10, "broken build detected")
-        wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "previous build restored")
+        self.await_ready(2, "previous build restored")
+        self.type("b")
         self.assertEqual(window_ids(self.x.display, "swarm: g"), before)
         self.assertEqual(self.ready_focus(), "input", "restored build takes keys")
-        self.type("b")
         source.write_text(good)
-        wait_for(lambda: self.wlog().count("[chat] ready") == 3, 10, "fixed build loaded")
+        self.await_ready(3, "fixed build loaded")
         self.assertEqual(self.ready_focus(), "input", "fixed build takes keys")
         self.sent("abc", 1)
         self.assertNotIn("Traceback", self.wlog())
