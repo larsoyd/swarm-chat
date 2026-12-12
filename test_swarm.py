@@ -562,15 +562,18 @@ class TestProtocol(RoomCase):
         self.assertIn("personality temperature is 0.9", r.stdout)
 
     def test_all_hands_on_work_is_delegated(self):
-        flat = " ".join(self.protocol().stdout.split())
+        out = self.protocol().stdout
+        flat = " ".join(out.split())
+        self.assertRegex(out, r'(?m)^ *codex exec -s workspace-write -o W\.md -- "brief"')
         for want in ("You only read, post, brief, review and merge", "even a one-line diff or a suite run,",
                      "Can't launch? Tell @manager and wait for its decision",
                      "and ends. It never posts in the room", "you read the report and post for it",
-                     "only the tests they touched", "a full suite needs a go from @manager"):
+                     "only the tests they touched", "a full suite needs a go from @manager",
+                     "replies may reach the manager"):
             self.assertIn(want, flat)
         for gone in ("heads-down", "-suffix", "result line as"):
             self.assertNotIn(gone, flat)
-        self.assertNotIn("Prefer a headless CLI", self.protocol(nested_subagents=False).stdout)
+        self.assertNotIn("First choice", self.protocol(nested_subagents=False).stdout)
 
     def test_toggled_sections_drop_out(self):
         on = self.protocol().stdout
