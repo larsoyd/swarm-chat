@@ -1435,6 +1435,49 @@ class TestBadges(unittest.TestCase):
         self.assertFalse(emotes.local("https://cdn.7tv.app/emote/e1/2x.webp"))
 
 
+@unittest.skipIf(swarmlib.WINDOWS or swarmlib.MACOS, "desktop entries are a linux dock thing")
+class TestDesktopEntry(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="swarm-xdg-"))
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+
+    def entry(self):
+        lines = (self.home / "applications" / "swarm-chat.desktop").read_text().splitlines()
+        self.assertEqual(lines[0], "[Desktop Entry]")
+        return dict(line.split("=", 1) for line in lines[1:])
+
+    def test_entry_names_the_window_class_and_icon(self):
+        swarmlib.install_desktop(self.home, "/opt/my tools/swarm")
+        keys = self.entry()
+        self.assertEqual({k: keys.get(k) for k in ("Type", "Icon", "StartupWMClass", "NoDisplay", "Exec")},
+                         {"Type": "Application", "Icon": "swarm-chat", "StartupWMClass": "Swarm-chat",
+                          "NoDisplay": "true", "Exec": '"/opt/my tools/swarm" start'})
+        self.assertTrue(keys.get("Name"))
+
+    def test_icons_are_the_default_clanker(self):
+        swarmlib.install_desktop(self.home, "/opt/swarm")
+        for px in (36, 72):
+            got = self.home / "icons" / "hicolor" / f"{px}x{px}" / "apps" / "swarm-chat.png"
+            self.assertEqual(got.read_bytes(), (HERE / "badges" / f"clanker-default-{px}.png").read_bytes(), px)
+
+    def test_second_install_writes_nothing(self):
+        self.assertEqual(swarmlib.install_desktop(self.home, "/opt/swarm"), 3)
+        stamps = {p: p.stat().st_mtime_ns for p in self.home.rglob("*") if p.is_file()}
+        self.assertEqual(swarmlib.install_desktop(self.home, "/opt/swarm"), 0)
+        self.assertEqual({p: p.stat().st_mtime_ns for p in self.home.rglob("*") if p.is_file()}, stamps)
+
+    def test_moved_install_rewrites_the_entry(self):
+        swarmlib.install_desktop(self.home, "/opt/swarm")
+        self.assertEqual(swarmlib.install_desktop(self.home, "/srv/swarm"), 1)
+        self.assertEqual(self.entry()["Exec"], '"/srv/swarm" start')
+
+    def test_data_home_follows_xdg(self):
+        with unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home)}):
+            self.assertEqual(swarmlib.data_home(), self.home)
+        with unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": ""}):
+            self.assertEqual(swarmlib.data_home(), Path.home() / ".local" / "share")
+
+
 class TestEmotesCli(unittest.TestCase):
     def test_emotes_lists_from_cache(self):
         import emotes
@@ -1484,7 +1527,7 @@ def gui_env(root, display):
             path.parent.mkdir(parents=True, exist_ok=True)
             Image.new("RGBA", (36, 36), (120, 120, 120, 255)).save(path, "PNG")
     env = dict(os.environ, SWARM_ROOT=root, DISPLAY=display, KDE_DEBUG="1", SWARM_EMOTE_CACHE=str(cache),
-               SWARM_CONFIG=str(Path(root, "settings.json")))
+               SWARM_CONFIG=str(Path(root, "settings.json")), XDG_DATA_HOME=str(Path(root, "share")))
     env.pop("WAYLAND_DISPLAY", None)
     return env
 
@@ -1780,6 +1823,26 @@ class TestWindow(unittest.TestCase):
             want += [px, px] + argb
         self.assertEqual((len(vals), vals[:2], vals[2 + 72 * 72:4 + 72 * 72]), (len(want), [72, 72], [36, 36]))
         self.assertEqual(vals, want, "icon pixels differ from the clanker-default badge")
+
+    def test_start_installs_entry_for_the_window_class(self):
+        # a wayland dock matches the xwayland class to a desktop entry and takes its themed icon
+        self.start()
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        out = subprocess.run(["xprop", "-id", wid, "WM_CLASS"], capture_output=True, text=True,
+                             env=dict(os.environ, DISPLAY=self.x.display), timeout=10).stdout
+        window_class = out.split("=", 1)[1].split(",")[1].strip().strip('"')
+        entry = Path(self.env["XDG_DATA_HOME"], "applications", "swarm-chat.desktop").read_text()
+        self.assertIn(f"\nStartupWMClass={window_class}\n", entry)
+        self.assertTrue(Path(self.env["XDG_DATA_HOME"], "icons", "hicolor", "72x72", "apps", "swarm-chat.png").exists())
+
+    def test_start_survives_unwritable_data_home(self):
+        blocker = Path(self.root, "not-a-dir")
+        blocker.write_text("")
+        self.env["XDG_DATA_HOME"] = str(blocker)
+        r = run("start", "--room", "g", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, rf"\[icon\] failed home={re.escape(str(blocker))} error=\w+")
+        wait_for(lambda: window_ids(self.x.display, "swarm: g"), 15, "chat window")
 
     def test_badges_before_names(self):
         import emotes
