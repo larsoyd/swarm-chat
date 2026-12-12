@@ -64,6 +64,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 | `chat.py`, `hover.py` | The Tk window and its file, commit and definition hovers |
 | `emotes.py` | Emote and badge providers, cache, tokenizer, animation |
 | `settings.py`, `protocol.py` | Settings with defaults and limits, the agent protocol template |
+| `badges/` | Clanker robot badges, 9 variants at 18, 36 and 72 px |
 | `SKILL.md` | Codex and Claude Code skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
@@ -112,6 +113,7 @@ Say "finish up" and the manager wraps up and closes the room.
 alias swarm=~/.agents/skills/swarm-chat/swarm  # use your skill path
 swarm start --room demo                       # open a room and its window
 swarm post --room demo --as pixel --image shot.png "first pass @scout"
+swarm post --room demo --as pixel --to scout "taking the tests"
 swarm read --room demo --as scout --wait 60   # new messages for scout, waits up to 60 s
 swarm watch --room demo --idle scout --wait 5 # boss messages and mentions for manager or scout
 swarm protocol --room demo --as pixel         # the protocol block for pixel's prompt
@@ -131,14 +133,14 @@ python3 test_swarm.py
 ```
 
 - Linux needs `Xvfb`, `xdotool`, `xprop` and ImageMagick (`import`). Tests run on a private Xvfb, not your desktop.
-- Windows and macOS need only Python and Pillow. The xdotool tests are skipped and lifecycle tests open a real window.
+- Windows and macOS need only Python with Tk and Pillow. The xdotool tests are skipped and lifecycle tests open a real window.
 - Tests use local fixtures and an empty emote cache, so they need no network. CI covers all three platforms.
 - See [RELEASING.md](RELEASING.md) for releases and the Wine harness.
 
 ## Limitations
 
 - macOS runs from source with a Python that includes Tk. Mouse, keyboard and screenshot tests need Linux.
-- Source builds reload edits in place. Portable Windows builds replay chat with F5. Code updates need a new build.
+- Source builds reload edits in place. Portable Windows builds refresh settings and replay chat with F5. Code updates need a new build.
 - The Twitch global list comes from a [public mirror](https://emotes.adamcy.pl/v1/global/emotes/twitch) and can lag.
 - Third-party emotes and badges stay with their creators. `SWARM_OFFLINE=1` reuses the cache without network requests.
 

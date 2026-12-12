@@ -13,9 +13,8 @@ with `mkdir -p ~/.agents/skills` and `ln -s "$PWD" ~/.agents/skills/swarm-chat`.
 
 ## Codex on Windows
 
-From the latest [CI run on main](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml?query=branch%3Amain),
-download and unpack the **windows-installer** artifact. Extract the inner `swarm-chat-X.Y.Z-windows.zip`
-into `%USERPROFILE%\.agents\skills\swarm-chat`. Keep `SKILL.md`, `swarm.exe` and `_internal` together
+Download the portable `swarm-chat-X.Y.Z-windows.zip` from [Releases](https://github.com/larsoyd/swarm-chat/releases)
+and extract it into `%USERPROFILE%\.agents\skills\swarm-chat`. Keep `SKILL.md`, `swarm.exe` and `_internal` together
 directly in that folder. The ZIP includes Python, Tk and Pillow.
 
 For a source install with Python and Pillow, use PowerShell.
@@ -36,7 +35,7 @@ Uninstall from **Settings > Apps**. Already have a git checkout there? The insta
 ## Claude Code on Linux and macOS
 
 ```bash
-git clone git@github.com:larsoyd/swarm-chat.git ~/git/swarm-chat
+git clone https://github.com/larsoyd/swarm-chat.git ~/git/swarm-chat
 mkdir -p ~/.claude/skills
 ln -s ~/git/swarm-chat ~/.claude/skills/swarm-chat
 ```
