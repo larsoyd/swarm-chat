@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -460,6 +461,213 @@ class TestMacOS(unittest.TestCase):
             window.reveal(path)
             self.assertEqual([call.args[0] for call in spawn.call_args_list],
                              [["open", "-R", str(path)], ["open", str(path.parent)]])
+
+
+SHELL_WINDOWS = r"""
+$out = @(foreach ($w in (New-Object -ComObject Shell.Application).Windows()) {
+  $p = $null; $sel = @()
+  try { $p = $w.Document.Folder.Self.Path; $sel = @($w.Document.SelectedItems() | ForEach-Object { $_.Path }) } catch {}
+  if ($env:SWARM_CLOSE -and $p -and $p.StartsWith($env:SWARM_CLOSE, 'OrdinalIgnoreCase')) { $w.Quit() }
+  [pscustomobject]@{ hwnd = [int64]$w.HWND; url = $w.LocationURL; path = $p; selected = $sel }
+})
+ConvertTo-Json -InputObject $out -Compress -Depth 3
+"""
+
+SHELL_HANDLERS = r"""
+$f = $env:SWARM_PROBE
+$out = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$f*" } |
+  ForEach-Object { [pscustomobject]@{ pid = [int]$_.ProcessId; name = $_.Name; seen = $_.CommandLine } })
+$out += @(Get-Process | Where-Object { $_.MainWindowTitle -like "*$f*" } |
+  ForEach-Object { [pscustomobject]@{ pid = $_.Id; name = $_.ProcessName; seen = $_.MainWindowTitle } })
+ConvertTo-Json -InputObject $out -Compress -Depth 3
+"""
+
+FINDER_WINDOWS = """
+on run argv
+  set out to ""
+  tell application "Finder"
+    repeat with w in (every Finder window)
+      try
+        set p to POSIX path of (target of w as alias)
+        if (count of argv) > 0 and p starts with item 1 of argv then
+          close w
+        else
+          set out to out & p & linefeed
+        end if
+      end try
+    end repeat
+  end tell
+  return out
+end run
+"""
+
+FINDER_SELECTION = """
+set out to ""
+tell application "Finder"
+  repeat with f in (get selection)
+    set out to out & POSIX path of (f as alias) & linefeed
+  end repeat
+end tell
+return out
+"""
+
+PREVIEW_DOCUMENTS = """
+on run argv
+  set out to ""
+  tell application "Preview"
+    repeat with d in (every document)
+      set p to path of d
+      if (count of argv) > 0 and p starts with item 1 of argv then
+        close d
+      else
+        set out to out & p & linefeed
+      end if
+    end repeat
+  end tell
+  return out
+end run
+"""
+
+
+class TestRealOpen(unittest.TestCase):
+    # the real opener on each os, observed through the shell or finder, never stubbed
+    def setUp(self):
+        import chat
+        patch = unittest.mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("SWARM_OPEN", None)
+        self.dir = Path(os.path.realpath(tempfile.mkdtemp(prefix="swarm open ")))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.png = self.dir / "probe image.png"
+        from PIL import Image
+        Image.new("RGB", (64, 48), (200, 40, 40)).save(self.png, "PNG")
+        self.chat = types.SimpleNamespace()
+        self.chat.open = lambda path: chat.Chat.open(self.chat, path)
+        self.reveal = lambda path: chat.Chat.reveal(self.chat, path)
+
+    def poll(self, probe, what, secs=20):
+        deadline = time.monotonic() + secs
+        while True:
+            ok, seen = probe()
+            if ok or time.monotonic() > deadline:
+                break
+            time.sleep(0.5)
+        print(f"[realopen] {self._testMethodName} {what} ok={ok} seen={seen!r}", file=sys.stderr, flush=True)
+        self.assertTrue(ok, f"{what} not seen within {secs}s, last={seen!r}")
+        return seen
+
+    def same(self, a, b):
+        return os.path.normcase(os.path.realpath(str(a).rstrip("/\\") or "/")) == \
+            os.path.normcase(os.path.realpath(str(b).rstrip("/\\") or "/"))
+
+    def powershell(self, script, **env):
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                           text=True, timeout=30, env=dict(os.environ, **env))
+        if r.returncode:
+            return None, f"rc={r.returncode} err={r.stderr.strip()[-400:]}"
+        return json.loads(r.stdout or "[]"), None
+
+    def explorer(self, want, selected=None):
+        def probe():
+            wins, err = self.powershell(SHELL_WINDOWS)
+            if wins is None:
+                return False, err
+            hits = [w for w in wins if w["path"] and self.same(w["path"], want)
+                    and (selected is None or any(self.same(s, selected) for s in w["selected"] or []))]
+            return bool(hits), hits or wins
+        self.addCleanup(self.powershell, SHELL_WINDOWS, SWARM_CLOSE=str(self.dir))
+        return probe
+
+    def osascript(self, script, *args):
+        r = subprocess.run(["osascript", "-", *args], input=script, capture_output=True, text=True, timeout=15)
+        if r.returncode:
+            return None, f"rc={r.returncode} err={r.stderr.strip()[-400:]}"
+        return [l for l in r.stdout.splitlines() if l], None
+
+    def finder(self, script, want):
+        def probe():
+            paths, err = self.osascript(script)
+            if paths is None:
+                return False, err
+            return any(self.same(p, want) for p in paths), paths
+        self.addCleanup(self.osascript, FINDER_WINDOWS, str(self.dir))
+        return probe
+
+    def pids(self, name):
+        out = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True, timeout=10).stdout
+        return {int(p) for p in out.split()}
+
+    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
+    def test_windows_open_folder_shows_it_in_explorer(self):
+        probe = self.explorer(self.dir)
+        self.chat.open(str(self.dir))
+        self.poll(probe, "explorer window on the folder")
+
+    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
+    def test_windows_open_image_starts_its_handler(self):
+        stem = self.png.stem
+        before, err = self.powershell(SHELL_HANDLERS, SWARM_PROBE=stem)
+        self.assertIsNotNone(before, err)
+        known = {h["pid"] for h in before}
+
+        def probe():
+            found, err = self.powershell(SHELL_HANDLERS, SWARM_PROBE=stem)
+            if found is None:
+                return False, err
+            fresh = [h for h in found if h["pid"] not in known]
+            return bool(fresh), fresh
+        self.chat.open(str(self.png))
+        for h in self.poll(probe, "process or window naming the image"):
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(h["pid"])], capture_output=True, timeout=15)
+
+    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
+    def test_windows_reveal_selects_file_in_its_folder(self):
+        probe = self.explorer(self.dir, selected=self.png)
+        self.reveal(self.png)
+        self.poll(probe, "explorer window with the file selected")
+
+    @unittest.skipUnless(swarmlib.WINDOWS, "windows shell")
+    def test_windows_reveal_missing_file_opens_its_folder(self):
+        probe = self.explorer(self.dir)
+        self.reveal(self.dir / "gone.png")
+        self.poll(probe, "explorer window on the parent folder")
+
+    @unittest.skipUnless(swarmlib.MACOS, "finder")
+    def test_macos_open_image_shows_it_in_preview(self):
+        known = self.pids("Preview")
+
+        def probe():
+            docs, err = self.osascript(PREVIEW_DOCUMENTS)
+            if docs is None:
+                return False, err
+            return any(self.same(d, self.png) for d in docs), docs
+
+        def close():
+            self.osascript(PREVIEW_DOCUMENTS, str(self.dir))
+            for pid in self.pids("Preview") - known:
+                os.kill(pid, signal.SIGTERM)
+        self.addCleanup(close)
+        self.chat.open(str(self.png))
+        self.poll(probe, "preview document for the image")
+
+    @unittest.skipUnless(swarmlib.MACOS, "finder")
+    def test_macos_open_folder_shows_it_in_finder(self):
+        probe = self.finder(FINDER_WINDOWS, self.dir)
+        self.chat.open(str(self.dir))
+        self.poll(probe, "finder window on the folder")
+
+    @unittest.skipUnless(swarmlib.MACOS, "finder")
+    def test_macos_reveal_selects_file_in_finder(self):
+        probe = self.finder(FINDER_SELECTION, self.png)
+        self.reveal(self.png)
+        self.poll(probe, "finder selection of the file")
+
+    @unittest.skipUnless(swarmlib.MACOS, "finder")
+    def test_macos_reveal_missing_file_opens_its_folder(self):
+        probe = self.finder(FINDER_WINDOWS, self.dir)
+        self.reveal(self.dir / "gone.png")
+        self.poll(probe, "finder window on the parent folder")
 
 
 class TestCommand(unittest.TestCase):
