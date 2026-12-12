@@ -1712,7 +1712,7 @@ class TestReloadOrder(unittest.TestCase):
 
 
 CHOICE_DIALOG = """\
-import json, sys, tkinter as tk, types
+import json, re, sys, tkinter as tk, types
 import chat, settings
 settings.SPEC["zz_size"] = ("small", "Zebra", "A size")
 settings.DEFAULTS["zz_size"] = "small"
@@ -1886,7 +1886,7 @@ class TestBadgeChoiceDialog(unittest.TestCase):
 
 
 OPTIONS_LAYOUT = """\
-import json, sys, tkinter as tk, types
+import json, re, sys, tkinter as tk, types
 import chat, settings
 # labels far wider than the screen still have to wrap inside it
 for key, default in (("zz_note", ""), ("zz_flag", True)):
@@ -1978,7 +1978,7 @@ class TestOptionsLayout(unittest.TestCase):
 
 
 OPTIONS_PLACE = """\
-import json, sys, tkinter as tk, types
+import json, re, sys, tkinter as tk, types
 import chat, settings
 root = tk.Tk()
 root.geometry(sys.argv[1])
@@ -1992,8 +1992,18 @@ win = chat.Options(fake).win
 for _ in range(3):
     root.update()
 box = lambda w: [w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()]
-print(json.dumps({"chat": box(root), "dialog": box(win), "screen": [win.winfo_screenwidth(), win.winfo_screenheight()],
-                  "maps": maps}))
+# wm geometry places the frame, winfo root is the client area inside it
+frame = lambda w: [a - int(b) for a, b in zip(box(w), re.findall(r"[+-](-?\\d+)", w.wm_geometry()))]
+sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+probe = tk.Toplevel(root, width=win.winfo_width(), height=win.winfo_height())
+probe.withdraw()
+probe.transient(root)
+probe.geometry(f"+{sw - win.winfo_width() // 2}+{sh - win.winfo_height() // 2}")
+probe.deiconify()
+for _ in range(3):
+    root.update()
+print(json.dumps({"chat": box(root), "dialog": box(win), "screen": [sw, sh], "maps": maps,
+                  "frames": [frame(root), frame(win)], "probe": box(probe)}))
 """
 
 
@@ -2008,22 +2018,29 @@ class TestOptionsPlace(unittest.TestCase):
         got = json.loads(r.stdout.splitlines()[-1])
         # a wm may place a window when it first maps and ignore a later move
         self.assertEqual(got["maps"][:1], [got["dialog"][:2]], f"first map lands where the dialog ends up {got}")
-        return got["chat"], got["dialog"], got["screen"]
+        return got
 
     def test_dialog_opens_centred_over_the_chat(self):
-        (cx, cy, cw, ch), (dx, dy, dw, dh), _ = self.place("600x500+250+200")
-        where = f"chat={cx},{cy} {cw}x{ch} dialog={dx},{dy} {dw}x{dh}"
-        self.assertLessEqual(abs((dx + dw / 2) - (cx + cw / 2)), 4, where)
-        self.assertLessEqual(abs((dy + dh / 2) - (cy + ch / 2)), 4, where)
+        got = self.place("600x500+250+200")
+        (cx, cy, cw, ch), (dx, dy, dw, dh), frames = got["chat"], got["dialog"], got["frames"]
+        # exact up to rounding unless the dialog frame differs from the chat frame
+        tol = [1 + abs(a - b) for a, b in zip(*frames)]
+        where = f"chat={cx},{cy} {cw}x{ch} dialog={dx},{dy} {dw}x{dh} frame offsets={frames}"
+        self.assertLessEqual(abs((dx + dw / 2) - (cx + cw / 2)), tol[0], where)
+        self.assertLessEqual(abs((dy + dh / 2) - (cy + ch / 2)), tol[1], where)
 
     def test_dialog_stays_on_screen_beside_an_edge(self):
-        (cx, cy, cw, ch), (dx, dy, dw, dh), (sw, sh) = self.place("300x300+720+460")
-        where = f"chat={cx},{cy} {cw}x{ch} dialog={dx},{dy} {dw}x{dh} screen={sw}x{sh}"
+        got = self.place("300x300+720+460")
+        (cx, cy, cw, ch), (dx, dy, dw, dh), (sw, sh) = got["chat"], got["dialog"], got["screen"]
+        (px, py, pw, ph), (fx, fy) = got["probe"], got["frames"][1][:2]
+        where = f"chat={cx},{cy} {cw}x{ch} dialog={dx},{dy} {dw}x{dh} frame={fx},{fy} screen={sw}x{sh} probe={got['probe']}"
         self.assertGreater(dw / 2, sw - (cx + cw / 2), f"centring alone would run off the right {where}")
-        self.assertGreaterEqual(min(dx, dy), 0, where)
+        self.assertGreaterEqual(min(dx - fx, dy - fy), 0, f"frame and title bar on screen {where}")
         self.assertLessEqual(dx + dw, sw, where)
         self.assertLessEqual(dy + dh, sh, where)
-        self.assertEqual((dx + dw, dy + dh), (sw, sh), f"pushed back only as far as the screen edge {where}")
+        # a wm may keep windows off the dock or menu bar, a probe past the corner shows how far
+        edge = (min(sw, px + pw), min(sh, py + ph))
+        self.assertEqual((dx + dw, dy + dh), edge, f"pushed back only as far as the usable screen edge {where}")
 
 
 # keep short hashes reproducible so they contain both letters and digits
