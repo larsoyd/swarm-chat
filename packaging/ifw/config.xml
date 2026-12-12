@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Installer>
+    <Name>swarm-chat</Name>
+    <Version>{version}</Version>
+    <Title>swarm-chat</Title>
+    <Publisher>larsoyd</Publisher>
+    <TargetDir>@HomeDir@/.claude/skills/swarm-chat</TargetDir>
+    <AllowSpaceInPath>true</AllowSpaceInPath>
+    <AllowNonAsciiCharacters>true</AllowNonAsciiCharacters>
+    <RemoveTargetDir>false</RemoveTargetDir>
+</Installer>

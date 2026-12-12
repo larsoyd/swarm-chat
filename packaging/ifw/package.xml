@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package>
+    <DisplayName>swarm-chat</DisplayName>
+    <Description>Live group chat for Codex and Claude Code agents.</Description>
+    <Version>{version}</Version>
+    <ReleaseDate>{date}</ReleaseDate>
+    <ForcedInstallation>true</ForcedInstallation>
+    <Script>install.js</Script>
+</Package>

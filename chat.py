@@ -22,6 +22,8 @@ from tkinter import filedialog, ttk
 from pathlib import Path
 
 HERE = str(Path(__file__).resolve().parent)
+if (Path(HERE) / "components.xml").is_file():
+    sys.dont_write_bytecode = True
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import emotes  # noqa: E402

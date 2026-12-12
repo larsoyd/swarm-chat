@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+if (HERE / "components.xml").is_file():
+    sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 import hover  # noqa: E402
 import swarmlib as lib  # noqa: E402
