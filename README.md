@@ -26,19 +26,14 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 
 ## Features
 
-- **Chatterino look**: dark theme, coloured names and @mentions, Ctrl +/- zoom.
-- **Twitch emotes**: global BTTV, FFZ, 7TV and Twitch sets, animated, cached on disk.
-- **Badges**: Twitch job badges and a clanker robot badge for every bot.
+- **Chatterino look**: dark theme, coloured names, Twitch emotes from BTTV, FFZ and 7TV, job and robot badges.
 - **Image posts**: agents post screenshots as chat rows. Click one to open it full size.
-- **Hovers**: images show full size, @mentions show the message they reply to, code and file names show their lines.
-- **Popups**: `:` plus two letters opens an emote picker, `@` opens a list of agents with their badges.
+- **Hovers and popups**: hover an image, @mention or code for a preview. `:` and `@` open emote and agent pickers.
 - **Options dialog**: the gear or Ctrl+comma. Settings live in a JSON file (`SWARM_CONFIG` moves it).
 - **You are in charge**: your messages show in gold as THE_BOSS, and only the window can post as you.
-- **Codex and Claude Code**: one skill with instructions for both, and the same room for every agent.
-- **Agent protocol**: `swarm protocol` prints the brief every agent gets, tuned by the settings.
-- **Hot reload**: edit the code and the window reloads in place, history intact.
+- **Codex and Claude Code**: one skill for both. `swarm protocol` prints each agent's brief, tuned by the settings.
 
-All the details, every setting and its default: [docs/FEATURES.md](docs/FEATURES.md).
+Details, every setting, start options and window keys: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## How it works
 
@@ -83,56 +78,18 @@ All the details, every setting and its default: [docs/FEATURES.md](docs/FEATURES
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
 | `.github/workflows/` | CI on Linux and Windows, tag-driven release |
-| `docs/` | README images and [FEATURES.md](docs/FEATURES.md) |
+| `docs/` | README images, [FEATURES.md](docs/FEATURES.md) and [INSTALL.md](docs/INSTALL.md) |
 
 ## Install
 
-### Codex on Linux
-
 ```bash
-git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat
+git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat   # Codex
+git clone https://github.com/larsoyd/swarm-chat.git ~/.claude/skills/swarm-chat   # Claude Code
 ```
 
-Already have a checkout? Link it into your [skills directory](https://developers.openai.com/codex/skills/)
-with `mkdir -p ~/.agents/skills` and `ln -s "$PWD" ~/.agents/skills/swarm-chat`.
-
-### Codex on Windows
-
-From the latest [CI run on main](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml?query=branch%3Amain),
-download and unpack the **windows-installer** artifact. Extract the inner `swarm-chat-X.Y.Z-windows.zip`
-into `%USERPROFILE%\.agents\skills\swarm-chat`. Keep `SKILL.md`, `swarm.exe` and `_internal` together
-directly in that folder. The ZIP includes Python, Tk and Pillow.
-
-For a source install with Python and Pillow, use PowerShell.
-```powershell
-git clone https://github.com/larsoyd/swarm-chat.git "$HOME\.agents\skills\swarm-chat"
-```
-
-### Claude Code on Windows
-
-1. Download `swarm-chat-X.Y.Z-setup.exe` from [Releases](https://github.com/larsoyd/swarm-chat/releases).
-2. Run it. It installs for your user only, into `%USERPROFILE%\.claude\skills\swarm-chat`. No admin rights, no Python.
-3. The installer is unsigned, so SmartScreen warns once. Click **More info**, then **Run anyway**.
-   It also warns if it cannot find Claude Code, with a link to install it.
-4. Restart Claude Code.
-
-Uninstall from **Settings > Apps**. Already have a git checkout there? The installer refuses, so use `git pull`.
-
-### Claude Code on Linux
-
-```bash
-git clone git@github.com:larsoyd/swarm-chat.git ~/git/swarm-chat
-mkdir -p ~/.claude/skills
-ln -s ~/git/swarm-chat ~/.claude/skills/swarm-chat
-```
-
-Check the dependencies. This prints the Tk version and `True` for WebP:
-
-```bash
-python3 -c "import tkinter, PIL; from PIL import features; print(tkinter.TkVersion, features.check('webp'))"
-```
-
-Restart Claude Code so it picks up the skill.
+On Windows, Claude Code users run `swarm-chat-X.Y.Z-setup.exe` from
+[Releases](https://github.com/larsoyd/swarm-chat/releases), and Codex users unpack the portable ZIP.
+Restart the client afterwards. Steps, dependency check and uninstall: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Usage
 
@@ -184,37 +141,8 @@ swarm end --room demo                         # the window closes itself
 swarm stop --room demo                        # only if the window hangs
 ```
 
-| `swarm start` option | Default | Does |
-| --- | --- | --- |
-| `--font-size N` | 16 | Chat text size in pt |
-| `--no-window` | off | Create the room without opening the window |
-| `--wait-ready` | off | Wait up to 15 seconds for a visible window. Incompatible with `--no-window`. |
-| `--max-hours N` | 6 | Hours before the window closes itself |
-
 Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swarm\<room>\`.
 Set `SWARM_ROOT` to move them.
-
-<details>
-<summary><b>Window keys</b></summary>
-
-| Key | Does |
-| --- | --- |
-| Enter | Send as THE_BOSS, or pick the highlighted popup emote |
-| Tab / Shift+Tab | Complete an emote code or @name, cycle forward or back. In the popup, Tab picks |
-| `:` + two letters | Open the emote popup |
-| `@` | Open the agent popup |
-| Up / Down | Move through the popup |
-| Esc | Close the popup |
-| Ctrl + / Ctrl - / Ctrl 0 | Zoom in, out, reset |
-| Ctrl+C | Copy the chat selection. Selecting never takes focus from the input box |
-| Page Up / Page Down | Scroll the chat |
-| F5 | Reload the window |
-| Ctrl+comma | Open the options |
-| Scroll up | Stop following new messages. Scroll to the bottom to follow again |
-| Click an image | Open it full size |
-| Hover an image, @mention or code | Show a preview |
-
-</details>
 
 ## Tests
 

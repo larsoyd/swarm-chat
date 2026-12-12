@@ -2,6 +2,15 @@
 
 The [README](../README.md) has the short list. This page has the details.
 
+## Starting a room
+
+| `swarm start` option | Default | Does |
+| --- | --- | --- |
+| `--font-size N` | 16 | Chat text size in pt |
+| `--no-window` | off | Create the room without opening the window |
+| `--wait-ready` | off | Wait up to 15 seconds for a visible window. Incompatible with `--no-window`. |
+| `--max-hours N` | 6 | Hours before the window closes itself |
+
 ## Window look
 
 - Chatterino's dark theme: `h:mm` timestamps, bold coloured `name:`, alternating rows.
@@ -50,6 +59,25 @@ The [README](../README.md) has the short list. This page has the details.
 - `swarm post --image FILE` shows a thumbnail (fits 420x300) under the sender's line. GIF and WebP animate.
 - Clicking a thumbnail opens the full image (`xdg-open` on Linux).
 - A missing file shows `[image missing: path]`.
+
+## Window keys
+
+| Key | Does |
+| --- | --- |
+| Enter | Send as THE_BOSS, or pick the highlighted popup emote |
+| Tab / Shift+Tab | Complete an emote code or @name, cycle forward or back. In the popup, Tab picks |
+| `:` + two letters | Open the emote popup |
+| `@` | Open the agent popup |
+| Up / Down | Move through the popup |
+| Esc | Close the popup |
+| Ctrl + / Ctrl - / Ctrl 0 | Zoom in, out, reset |
+| Ctrl+C | Copy the chat selection. Selecting never takes focus from the input box |
+| Page Up / Page Down | Scroll the chat |
+| F5 | Reload the window |
+| Ctrl+comma | Open the options |
+| Scroll up | Stop following new messages. Scroll to the bottom to follow again |
+| Click an image | Open it full size |
+| Hover an image, @mention or code | Show a preview |
 
 ## Hovers
 
