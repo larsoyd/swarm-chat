@@ -435,7 +435,11 @@ class Hover:
     def move(self):
         self.top.update_idletasks()
         w, h = self.top.winfo_reqwidth(), self.top.winfo_reqheight()
-        x, y, w, h = hover.place(*self.at, w, h, self.top.winfo_screenwidth(), self.top.winfo_screenheight())
+        # kept inside the chat window, so it never spills onto the next monitor
+        win = self.chat.tk
+        wx, wy = win.winfo_rootx(), win.winfo_rooty()
+        x, y, w, h = hover.place(self.at[0] - wx, self.at[1] - wy, w, h, win.winfo_width(), win.winfo_height())
+        x, y = x + wx, y + wy
         self.top.geometry(f"{w}x{h}+{x}+{y}")
         self.top.update_idletasks()
         return f"{w}x{h}+{x}+{y}"
@@ -1139,9 +1143,13 @@ class Chat:
         token = t.get(*t.tag_prevrange("ref", f"{t.index(f'@{e.x},{e.y}')}+1c"))
         kind, *_, target = self.lookups.found.get(token) or (None, None)
         if kind in ("file", "def") and self.cfg["click_files"]:
-            threading.Thread(target=self.reveal, args=(target,), daemon=True).start()
+            job = self.reveal
         elif kind == "commit" and self.cfg["click_commits"]:
-            threading.Thread(target=self.browse, args=(target,), daemon=True).start()
+            job = self.browse
+        else:
+            return
+        self.hover.hide("click")
+        threading.Thread(target=job, args=(target,), daemon=True).start()
 
     def hand_over(self, path):
         if self.portal("OpenFile", path):
@@ -1295,8 +1303,8 @@ class Chat:
         # what the hover frame shows for key, None while it is loading or when there is nothing
         if key[0] == "image":
             off = 2 * 16
-            w = min(self.cfg["image_hover_max"], self.tk.winfo_screenwidth() - off)
-            h = min(self.cfg["image_hover_max"], self.tk.winfo_screenheight() - off)
+            w = min(self.cfg["image_hover_max"], self.tk.winfo_width() - off)
+            h = min(self.cfg["image_hover_max"], self.tk.winfo_height() - off)
             photo = self.emotes.full(key[1], w, h)
             return photo and ("image", photo, f"path={key[1]} size={photo.width()}x{photo.height()}")
         if key[0] == "mention":
@@ -1330,8 +1338,8 @@ class Chat:
             return None
         kind, title, rows, _ = got
         gutter = max(len(g) for g, _, _ in rows) if rows else 0
-        # never wider than the screen, the frame and its padding included
-        room = (self.tk.winfo_screenwidth() - 2 * 16 - 20) // self.small_mono.measure("0")
+        # never wider than the chat window, the frame and its padding included
+        room = (self.tk.winfo_width() - 2 * 16 - 20) // self.small_mono.measure("0")
         cols = min(CODE_WRAP, room, max([len(title)] + [gutter + 2 * bool(gutter) + len(line) for _, line, _ in rows]))
         lines = [[(hover.clip(title, cols), ("dim",))]]
         for g, line, hot in rows:

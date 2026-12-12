@@ -3829,6 +3829,12 @@ class TestWindow(unittest.TestCase):
         sync = [] if f"X={x}\nY={y}\n" in at else ["--sync"]
         subprocess.run(["xdotool", "mousemove", *sync, str(x), str(y)], env=env, timeout=10)
 
+    def resize(self, w, h):
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        subprocess.run(["xdotool", "windowmove", "--sync", wid, "0", "0", "windowsize", "--sync", wid, str(w), str(h)],
+                       env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        return wid
+
     def click_at(self, x, y):
         self.move(x, y)
         subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
@@ -3867,6 +3873,7 @@ class TestWindow(unittest.TestCase):
         big = Path(self.root, "big.png")
         Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
         self.start()
+        self.resize(1000, 740)
         swarmlib.post("g", "pixel", "the new look", image=str(big))
         wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
         time.sleep(0.5)
@@ -3887,6 +3894,30 @@ class TestWindow(unittest.TestCase):
         im = self.shot(f"{self.root}/post.png")
         px = im.load()
         self.assertEqual([y for y in range(0, im.height, 8) if px[600, y] == (200, 30, 180)], [], "frame hidden")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_image_hover_scales_to_fit_the_chat_window(self):
+        from PIL import Image
+        big = Path(self.root, "big.png")
+        Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
+        self.start()
+        self.resize(600, 500)
+        swarmlib.post("g", "pixel", "the new look", image=str(big))
+        wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/pre.png")
+        px = im.load()
+        pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
+        self.move((min(p[0] for p in pink) + max(p[0] for p in pink)) // 2, min(p[1] for p in pink) + 20)
+        wait_for(lambda: f"[chat] hover kind=image path={big} size=" in self.wlog(), 5, "image hover")
+        time.sleep(0.3)
+        line = [l for l in self.wlog().splitlines() if "hover kind=image" in l][-1]
+        size, bx, by = line.split(" box=")[1].split("+")
+        bw, bh = map(int, size.split("x"))
+        self.assertTrue(int(bx) >= 0 and int(bx) + bw <= 600 and int(by) >= 0 and int(by) + bh <= 500,
+                        f"inside the 600x500 chat window: {line}")
+        pw, ph = map(int, re.search(r" size=(\d+)x(\d+) ", line).groups())
+        self.assertTrue(pw <= bw - 2 and ph <= bh - 2, f"the whole picture fits the frame: {line}")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_mention_hover_and_late_mention_colour(self):
@@ -4075,9 +4106,11 @@ class TestWindow(unittest.TestCase):
             n = self.wlog().count("[chat] hover kind=code ") + 1
             self.move(*self.last_light(im, bands[row]))
             wait_for(lambda: self.wlog().count("[chat] hover kind=code ") >= n, 5, f"hover over row {row}")
+            hidden = self.wlog().count("[chat] hover hidden why=")
             subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
             time.sleep(0.5)
-            self.away(self.wlog().count("[chat] hover hidden why=leave") + 1)
+            self.move(1000, 760)
+            wait_for(lambda: self.wlog().count("[chat] hover hidden why=") > hidden, 5, f"hover hidden after row {row}")
         time.sleep(1)
         self.assertNotIn("Traceback", self.wlog())
 
@@ -4161,6 +4194,61 @@ class TestWindow(unittest.TestCase):
         _, _, got = self.click_refs({"click_files": False, "click_commits": False})
         self.assertEqual(got, [])
         self.assertEqual(self.wlog().count("[chat] hover kind=code "), 3, "hover still works")
+
+    def test_click_hides_the_hover_before_the_opener_runs(self):
+        repo = Path(self.root, "repo")
+        repo.mkdir()
+        head = code_repo(repo)
+        seen = Path(self.root, "seen.txt")
+        self.fake_opener(f"echo visible=$(timeout 5 xdotool search --onlyvisible --name '^swarm hover$' | wc -l) >> {seen}")
+        self.start(cwd=repo)
+        self.post("ada", "see `src/lex.py`")
+        self.post("bix", f"landed in {head[:9]}")
+        wait_for(lambda: self.wlog().count("[chat] lookup ") >= 2, 10, "lookups")
+        time.sleep(0.5)
+        bands = self.bands(self.shot(f"{self.root}/click.png"))
+        for n, row in enumerate([0, 1], 1):
+            self.move(*self.last_light(self.shot(f"{self.root}/click.png"), bands[row]))
+            wait_for(lambda: self.wlog().count("[chat] hover mapped") >= n, 5, f"hover shown over row {row}")
+            subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+            wait_for(lambda: seen.exists() and len(seen.read_text().splitlines()) >= n, 5, f"opener ran for row {row}")
+            self.assertEqual(seen.read_text().splitlines()[-1], "visible=0", f"hover gone when the opener starts {row}")
+            self.assertEqual(self.wlog().count("[chat] hover hidden why=click"), n)
+            self.move(1000, 760)
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_code_hover_stays_inside_the_chat_window(self):
+        repo = Path(self.root, "repo")
+        repo.mkdir()
+        code_repo(repo)
+        self.start(cwd=repo)
+        wid = self.resize(600, 420)
+        env = dict(os.environ, DISPLAY=self.x.display)
+        for i in range(20):
+            self.post("ada", f"filler {i}")
+        self.post("bix", "the lexer moved, see `src/lex.py:20`")
+        wait_for(lambda: "shown bix:" in self.wlog() and "[chat] lookup ref=src/lex.py:20" in self.wlog(), 10, "ref row")
+        time.sleep(0.5)
+        geo = subprocess.run(["xdotool", "getwindowgeometry", "--shell", wid], env=env, capture_output=True, text=True,
+                             timeout=10).stdout
+        g = dict(l.split("=") for l in geo.split())
+        wx, wy, ww, wh = (int(g[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
+        im = self.shot(str(Path(SHOT).with_name("swarm-hover-edge.png")))
+        x, y = self.last_light(im, self.bands(im)[-1])
+        self.assertGreater(x, wx + ww - 300, f"ref sits near the right edge of {ww}x{wh}+{wx}+{wy}")
+        self.assertGreater(y, wy + wh - 140, f"ref sits near the bottom edge of {ww}x{wh}+{wx}+{wy}")
+        self.move(x, y)
+        wait_for(lambda: "[chat] hover kind=code ref=src/lex.py:20" in self.wlog(), 5, "code hover")
+        time.sleep(0.3)
+        self.shot(str(Path(SHOT).with_name("swarm-hover-edge.png")))
+        box = [l for l in self.wlog().splitlines() if "hover kind=code ref=src/lex.py:20" in l][-1].split(" box=")[1]
+        size, bx, by = box.split("+")
+        bw, bh = map(int, size.split("x"))
+        bx, by = int(bx), int(by)
+        self.assertTrue(wx <= bx and bx + bw <= wx + ww and wy <= by and by + bh <= wy + wh,
+                        f"hover {box} inside chat {ww}x{wh}+{wx}+{wy}")
+        self.assertLessEqual(bx + bw, x, f"flipped left of the pointer {x},{y}: {box}")
+        self.assertNotIn("Traceback", self.wlog())
 
     def test_command_chips_coloured(self):
         import chat
