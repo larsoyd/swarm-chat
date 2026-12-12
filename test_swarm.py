@@ -2280,6 +2280,25 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: "[chat] hover hidden why=scroll" in self.wlog(), 5, "hidden on scroll")
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_command_chips_coloured(self):
+        import chat
+        self.start()
+        self.post("ada", 'run `swarm post --room r --as x "hi"`')
+        self.post("bix", "then `git show --stat HEAD~1`")
+        self.post("cog", "see `tokenize` and `src/lex.py`")
+        wait_for(lambda: "shown cog:" in self.wlog(), 10, "rows")
+        time.sleep(0.5)
+        im = self.shot(str(Path(SHOT).with_name("swarm-command-chips.png")))
+        px, bands = im.load(), self.bands(im)
+        rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+        count = lambda b, kind: sum(px[x, y] == rgb(chat.SYNTAX_FG[kind]) for x in range(700) for y in range(b[0], b[1]))
+        for b in bands[:2]:
+            self.assertGreater(count(b, "flag"), 5, f"flag colour in row {b}")
+            self.assertGreater(count(b, "cmd"), 5, f"command colour in row {b}")
+        self.assertGreater(count(bands[0], "str"), 5, "quoted string colour")
+        self.assertEqual([count(bands[2], k) for k in ("cmd", "flag", "path")], [0, 0, 0], "ident and file ref plain")
+        self.assertNotIn("Traceback", self.wlog())
+
     def test_hovers_off_by_setting(self):
         import chat
         Path(self.env["SWARM_CONFIG"]).write_text(json.dumps(
