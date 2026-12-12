@@ -23,9 +23,14 @@ Before 1.0.0, a MINOR bump may also break things. The changelog says so when it 
 Python 3.14 is what CI runs. The source runs on any Python 3 with Tk and Pillow. The Windows installer
 bundles its own Python, Tk and Pillow.
 
+## Branches
+
+`main` always matches the latest release tag. Work for the next version happens on `next`, and
+`main` only moves when a release is cut.
+
 ## Cutting a release
 
-1. Make sure CI is green on `main`.
+1. Merge `next` into `main` and make sure CI is green on `main`.
 2. In `CHANGELOG.md`, rename the `## X.Y.Z - unreleased` heading to `## X.Y.Z - YYYY-MM-DD`. Commit.
 3. Tag and push:
 

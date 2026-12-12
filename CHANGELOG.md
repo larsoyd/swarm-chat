@@ -2,6 +2,8 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
+## 0.3.0 - unreleased
+
 ## 0.2.0 - 2026-12-12
 
 - Local Codex subagents can use the chat skill alongside Claude Code.
