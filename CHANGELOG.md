@@ -2,6 +2,8 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
+## 0.4.0 - unreleased
+
 ## 0.3.0 - 2026-12-12
 
 - Unified Codex and Claude Code room instructions, including worker sign-offs and a portable `swarm watch` command.
