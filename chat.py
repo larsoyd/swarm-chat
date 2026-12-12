@@ -2,6 +2,7 @@
 import argparse
 import bisect
 import json
+import math
 import os
 import queue
 import re
@@ -59,6 +60,16 @@ def at_hits(query, recent):
     q = query.lower()
     names = sorted((n for n in recent if q in n.lower()), key=lambda n: not n.lower().startswith(q))
     return ["@" + n for n in names[:POP_CAP]]
+
+
+def draw_gear(canvas, px, colour):
+    # eight teeth round a hub, drawn so no font has to carry a gear glyph
+    c, pts = px / 2, []
+    for i in range(32):
+        r, a = c * (1 if i % 4 in (1, 2) else 0.7), (i - 0.5) * math.pi / 16
+        pts += [c + r * math.cos(a), c + r * math.sin(a)]
+    canvas.create_polygon(pts, fill=colour, outline="", tags="gear")
+    canvas.create_oval(c * 0.7, c * 0.7, c * 1.3, c * 1.3, fill=WINDOW, outline="")
 
 
 def log(msg):
@@ -522,11 +533,12 @@ class Chat:
         tk.Checkbutton(bar, text="pin", variable=self.pin, command=self.toggle_pin, bg=WINDOW, fg=DIM, font=self.small,
                        selectcolor=INPUT, activebackground=WINDOW, activeforeground=FG,
                        highlightthickness=0).pack(side="right", padx=(0, 6))
-        gear = tk.Label(bar, text="options", bg=WINDOW, fg=DIM, font=self.small, cursor="hand2")
-        gear.pack(side="right", padx=(0, 4))
+        gear = tk.Canvas(bar, width=18, height=18, bg=WINDOW, highlightthickness=0, cursor="hand2")
+        draw_gear(gear, 18, DIM)
+        gear.pack(side="right", padx=(0, 6))
         gear.bind("<Button-1>", lambda _e: self.options())
-        gear.bind("<Enter>", lambda _e: gear.configure(fg=FG))
-        gear.bind("<Leave>", lambda _e: gear.configure(fg=DIM))
+        gear.bind("<Enter>", lambda _e: gear.itemconfigure("gear", fill=FG))
+        gear.bind("<Leave>", lambda _e: gear.itemconfigure("gear", fill=DIM))
         self.box = box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
         self.typed = tk.StringVar()
