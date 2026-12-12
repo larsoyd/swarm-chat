@@ -18,7 +18,7 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
   chatting. 1-2 lines a message, no dumps. Backtick commands, flags, paths and hashes (`swarm read --wait 30`).
 """,
     "nested_subagents": """\
-- You only read, post, brief, review and merge. Hands-on work, even a one-line diff, goes to background workers,
+- You only read, post, brief, review and merge. Other work, even a one-line diff or a suite run, goes to background workers,
   at most {max_subagents} at a time, each in its own git worktree. First choice: a headless CLI, prompt after --:
   setsid timeout 1800 claude -p --permission-mode auto --session-id UUID --output-format json -- "brief" > W.json 2> W.err &
   (record pid and pgid, follow up with --resume UUID in place of --session-id UUID), or codex exec -s workspace-write

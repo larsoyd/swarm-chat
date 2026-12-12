@@ -563,7 +563,7 @@ class TestProtocol(RoomCase):
 
     def test_all_hands_on_work_is_delegated(self):
         flat = " ".join(self.protocol().stdout.split())
-        for want in ("You only read, post, brief, review and merge", "even a one-line diff",
+        for want in ("You only read, post, brief, review and merge", "even a one-line diff or a suite run,",
                      "Can't launch? Tell @manager and wait for its decision",
                      "and ends. It never posts in the room", "you read the report and post for it"):
             self.assertIn(want, flat)
