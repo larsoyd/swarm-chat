@@ -246,6 +246,49 @@ class TestCli(RoomCase):
         self.assertEqual(Path(out), want)
 
 
+class TestProtocol(RoomCase):
+    def protocol(self, *extra, **cfg):
+        conf = Path(self.root, "settings.json")
+        conf.write_text(json.dumps(cfg))
+        return run("protocol", "--room", self.room, "--as", "otter", *extra, env=dict(self.env, SWARM_CONFIG=str(conf)))
+
+    def test_prints_filled_block(self):
+        r = self.protocol()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("you are otter in room t", r.stdout)
+        self.assertIn("post --room t --as otter", r.stdout)
+        self.assertIn("about one message in 3 carries an emote", r.stdout)
+        self.assertIn("personality temperature is 0.5", r.stdout)
+        self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
+        self.assertLessEqual(len(r.stdout.splitlines()), 45)
+
+    def test_follows_settings_and_temperature(self):
+        r = self.protocol("--temperature", "0.9", emote_every=7, banter_every=4, max_subagents=2)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("about one message in 7 carries an emote", r.stdout)
+        self.assertIn("one message in 4 is banter", r.stdout)
+        self.assertIn("at most 2 at a time", r.stdout)
+        self.assertIn("personality temperature is 0.9", r.stdout)
+
+    def test_toggled_sections_drop_out(self):
+        on = self.protocol().stdout
+        self.assertIn("own git worktree", on)
+        self.assertIn("ask for feedback", on)
+        off = self.protocol(nested_subagents=False, social=False).stdout
+        self.assertNotIn("own git worktree", off)
+        self.assertNotIn("ask for feedback", off)
+        self.assertIn("you are otter in room t", off)
+
+    def test_refuses_missing_room_and_bad_temperature(self):
+        r = run("protocol", "--room", "nope", "--as", "otter", env=self.env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refused: no room 'nope'", r.stderr)
+        self.assertEqual(r.stdout, "")
+        r = self.protocol("--temperature", "1.5")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refused: temperature 1.5", r.stderr)
+
+
 BTTV = [{"id": "aa1", "code": "FeelsGoodMan", "imageType": "png", "animated": False, "modifier": False},
         {"id": "aa2", "code": "catJAM", "imageType": "gif", "animated": True, "modifier": False},
         {"id": "aa3", "code": "IceCold", "imageType": "png", "animated": False, "modifier": False},

@@ -11,6 +11,12 @@ SPEC = {
     "emote_popup": (True, "Emotes", "Typing : and two letters opens the emote list"),
     "code_style": (True, "Code", "Style inline code"),
     "code_hover": (True, "Code", "Hovering code, file names or commits shows their context"),
+    "emote_every": (3, "Agents", "Agents put an emote in about one message in N"),
+    "banter_every": (3, "Agents", "About one agent message in N is banter"),
+    "temperature": (0.5, "Agents", "Default personality temperature, 0 dry to 1 wild"),
+    "nested_subagents": (True, "Agents", "Agents hand hands-on work to their own subagents"),
+    "max_subagents": (3, "Agents", "Most subagents one agent runs at a time"),
+    "social": (True, "Agents", "Agents share work, ask for feedback and post images"),
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 
