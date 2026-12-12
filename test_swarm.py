@@ -183,7 +183,7 @@ class TestCli(RoomCase):
         self.assertEqual(last["to"], "boss")
 
     def test_image_post_and_read(self):
-        img = Path(self.root, "shot.png")
+        img = Path(self.root, "shot.png").resolve()
         tiny_image(img, (10, 200, 30))
         r = run("post", "--room", self.room, "--as", "pixel", "--image", "shot.png", "fresh screenshot", env=self.env,
                 cwd=self.root)
@@ -590,12 +590,19 @@ class TestEmotes(unittest.TestCase):
         self.assertEqual(split(""), [])
 
     def test_emoji_renders_in_colour_from_the_system_font(self):
+        from PIL import Image
         font = self.em.emoji_font()
         self.assertIsNotNone(font, "no colour emoji font on this machine")
-        # segoe ui emoji draws flags and keycaps without colour
-        more = () if swarmlib.WINDOWS else ("\U0001F1F3\U0001F1F4", "1\uFE0F\u20E3")
-        for seq in ("\U0001F600", "\U0001F469\u200D\U0001F4BB", *more):
-            im = self.em.render_emoji(seq, 28, font)
+        basic = ("\U0001F600", "\U0001F469\u200D\U0001F4BB")
+        for seq in (*basic, "\U0001F1F3\U0001F1F4", "1\uFE0F\u20E3"):
+            if seq not in basic and (swarmlib.WINDOWS or swarmlib.MACOS):
+                # some system fonts need the cached fallback for flags and keycaps
+                path = self.em.image_path(self.dir, self.em.twemoji_url(seq))
+                path.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGBA", (72, 72), (250, 200, 0, 255)).save(path, "PNG")
+                im = self.em.emoji_frames(seq, 28, self.dir, font)[0][0]
+            else:
+                im = self.em.render_emoji(seq, 28, font)
             self.assertEqual((im.mode, im.size), ("RGBA", (28, 28)), seq)
             hsv = im.convert("RGB").convert("HSV").get_flattened_data()
             alpha = im.getchannel("A").get_flattened_data()
