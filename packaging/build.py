@@ -62,6 +62,7 @@ def main():
         meta = package / "meta"
         meta.mkdir(parents=True)
         stage(package / "data", args.version)
+        shutil.copy2(IFW / "controller.js", config.parent)
         shutil.copy2(IFW / "install.js", meta)
         for path in (config, meta / "package.xml"):
             xml = (IFW / path.name).read_text(encoding="utf-8")

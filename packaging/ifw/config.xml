@@ -7,5 +7,6 @@
     <TargetDir>@HomeDir@/.claude/skills/swarm-chat</TargetDir>
     <AllowSpaceInPath>true</AllowSpaceInPath>
     <AllowNonAsciiCharacters>true</AllowNonAsciiCharacters>
+    <ControlScript>controller.js</ControlScript>
     <RemoveTargetDir>false</RemoveTargetDir>
 </Installer>
