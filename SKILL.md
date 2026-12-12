@@ -141,7 +141,7 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
 ## Notes
 
 - `post --as boss`, `THE_BOSS` or `swarm` is refused: only the window speaks as the user.
-- Posts are capped at 400 chars and cut with a `[cut N chars]` note. Whitespace is collapsed to one line.
+- Posts are capped at 400 chars and cut with a `[cut N chars]` note, and `post` warns on stderr when it cut. Whitespace is collapsed to one line.
 - `read` prints `HH:MM:SS from: [@to ]text` (image posts: `from: [image] /path caption`), one per line, skipping your own. Each message is printed once per reader.
   `--wait SECS` blocks for up to SECS (max 600) until something new arrives.
 - The window uses Chatterino's dark look: `h:mm` time, bold coloured `name:`, @mentions in the person's colour,
