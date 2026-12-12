@@ -494,6 +494,43 @@ class TestClock(unittest.TestCase):
                          ["12:07 ", "9:30 ", "12:00 ", "1:05 ", "11:59 "])
 
 
+class TestSettings(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="swarm-cfg-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.path = Path(self.dir, "sub", "settings.json")
+
+    def test_missing_file_gives_defaults(self):
+        import settings
+        self.assertEqual(settings.load(self.path), settings.DEFAULTS)
+
+    def test_save_then_load_round_trips_changes(self):
+        import settings
+        settings.save(self.path, dict(settings.DEFAULTS, image_hover=False, image_hover_max=500))
+        got = settings.load(self.path)
+        self.assertEqual((got["image_hover"], got["image_hover_max"]), (False, 500))
+
+    def test_unknown_keys_and_wrong_types_fall_back(self):
+        import settings
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"bogus": 1, "image_hover": "yes", "image_hover_max": 640}))
+        got = settings.load(self.path)
+        self.assertNotIn("bogus", got)
+        self.assertEqual((got["image_hover"], got["image_hover_max"]), (True, 640))
+
+    def test_broken_file_gives_defaults(self):
+        import settings
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text("{nope")
+        self.assertEqual(settings.load(self.path), settings.DEFAULTS)
+
+    def test_path_follows_env(self):
+        import settings
+        os.environ["SWARM_CONFIG"] = str(self.path)
+        self.addCleanup(os.environ.pop, "SWARM_CONFIG")
+        self.assertEqual(settings.path(), self.path)
+
+
 class TestBadges(unittest.TestCase):
     def test_job_badges(self):
         import emotes

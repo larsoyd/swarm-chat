@@ -638,7 +638,7 @@ class Chat:
 def sources():
     here = Path(__file__).resolve().parent
     out = {}
-    for name in ("chat.py", "swarmlib.py", "emotes.py"):
+    for name in ("chat.py", "swarmlib.py", "emotes.py", "settings.py"):
         try:
             out[here / name] = (here / name).stat().st_mtime_ns
         except OSError:
