@@ -14,7 +14,7 @@ PATH = re.compile(rf"({FILE}|(?:[\w.-]+/)+[\w.-]+){LINES}")
 IDENT = re.compile(r"(?:\w+\.)*([A-Za-z_]\w*)(?:\(\))?")
 QUOTED = r"\"(?:\\.|[^\"\\])*\"?|'[^']*'?"
 WORD = re.compile(rf"(?:{QUOTED}|[^\s\"'])+|\s+")
-ROWS, WIDE, STAT = 12, 120, 16
+ROWS, WIDE, STAT, PATCH = 12, 120, 16, 400
 GITHUB = re.compile(r"(?:git@github\.com:|(?:https|ssh)://(?:[^@/]+@)?github\.com/)([\w.-]+)/([\w.-]+?)(?:\.git)?/?")
 KEYWORDS = ("and as assert async await break case catch class const continue def del elif else enum except export "
             "extends false False finally fn for from func function if impl import in is lambda let match mut None "
@@ -207,6 +207,18 @@ def inside(project, rel):
 def commit_url(remote, sha):
     m = GITHUB.fullmatch(remote.strip())
     return m and f"https://github.com/{m[1]}/{m[2]}/commit/{sha}"
+
+
+def on_origin(project, sha):
+    # a commit only origin's branches hold has a page on the host, a local one would be a 404
+    out = git(project, "branch", "-r", "--contains", sha) or ""
+    return any(line.strip().startswith("origin/") for line in out.splitlines())
+
+
+def patch(project, sha, n=PATCH):
+    lines = (git(project, "show", "--stat", "--patch", sha) or "").splitlines()
+    cut = [f"[cut at {n} of {len(lines)} lines]"] if len(lines) > n else []
+    return "\n".join(lines[:n] + cut) + "\n"
 
 
 def find(project, path):

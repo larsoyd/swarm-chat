@@ -928,13 +928,16 @@ class Chat:
             self.open(str(path.parent))
 
     def browse(self, sha):
-        remote = (hover.git(self.project, "remote", "get-url", "origin") or "").strip()
-        url = hover.commit_url(remote, sha)
-        if not url:
-            log(f"open refused kind=commit sha={sha} why=no github origin remote={remote or 'none'}")
+        # the github page once origin has the commit, otherwise the commit as text from the room dir
+        url = hover.commit_url((hover.git(self.project, "remote", "get-url", "origin") or "").strip(), sha)
+        if url and hover.on_origin(self.project, sha):
+            log(f"open kind=commit sha={sha} url={url}")
+            self.open(url)
             return
-        log(f"open kind=commit sha={sha} url={url}")
-        self.open(url)
+        path = self.dir / f"commit-{sha[:7]}.txt"
+        path.write_text(hover.patch(self.project, sha))
+        log(f"open kind=commit sha={sha} why={'not on origin' if url else 'no github origin'} file={path}")
+        self.open(str(path))
 
     def pieces(self, text):
         # a message body as (text or image, tags), shared by chat rows and the mention hover

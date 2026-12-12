@@ -1073,6 +1073,24 @@ class TestHover(unittest.TestCase):
                        "/srv/git/r.git", "", "https://github.com/o/r/extra"):
             self.assertIsNone(url(remote, "abc1234"), remote)
 
+    def test_on_origin_only_for_origin_branches(self):
+        d, head = self.repo()
+        self.assertFalse(self.h.on_origin(d, head), "nothing pushed")
+        subprocess.run(["git", "-C", str(d), "update-ref", "refs/remotes/fork/main", head], check=True, timeout=10)
+        self.assertFalse(self.h.on_origin(d, head), "another remote does not count")
+        subprocess.run(["git", "-C", str(d), "update-ref", "refs/remotes/origin/main", head], check=True, timeout=10)
+        self.assertTrue(self.h.on_origin(d, head))
+        self.assertFalse(self.h.on_origin(d, "0" * 40), "unknown commit")
+
+    def test_patch_capped(self):
+        d, head = self.repo()
+        text = self.h.patch(d, head).splitlines()
+        self.assertTrue(text[0].startswith(f"commit {head}"), text[0])
+        self.assertIn(" src/lex.py | 31 +++++++++++++++++++++++++++++++", text)
+        self.assertIn("+def tokenize(s):", text)
+        self.assertEqual(self.h.patch(d, head, 5).splitlines(), text[:5] + [f"[cut at 5 of {len(text)} lines]"])
+        self.assertEqual(self.h.patch(d, head, len(text)).splitlines(), text, "no note when it fits")
+
     def test_lookup_prefers_the_shortest_path(self):
         d, _ = self.repo()
         (d / "src" / "deep" / "x").mkdir(parents=True)
@@ -2318,28 +2336,69 @@ class TestWindow(unittest.TestCase):
         (repo / "src" / "other.py").write_text("y = 1\n")
         subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "git@github.com:own/proj.git"], check=True,
                        timeout=10)
-        captured = Path(self.root, "captured.txt")
-        opener = Path(self.root, "fake-open")
-        opener.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> {captured}\ncase "$*" in *other.py*) exit 1;; esac\n')
-        opener.chmod(0o755)
-        self.env["SWARM_OPEN"] = str(opener)
+        subprocess.run(["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", head], check=True, timeout=10)
+        captured = self.fake_opener('case "$*" in *other.py*) exit 1;; esac')
         self.start(cwd=repo)
         self.post("ada", "see `src/lex.py`")
         self.post("bix", "and `src/other.py`")
         self.post("cog", f"landed in {head[:9]}")
-        wait_for(lambda: self.wlog().count("[chat] lookup ") >= 3, 10, "lookups")
+        self.click_rows([0, 1, 2], 3)
+        return repo.resolve(), head, captured.read_text().splitlines() if captured.exists() else []
+
+    def fake_opener(self, extra=""):
+        # stands in for every program a click runs, one line of arguments per call
+        captured = Path(self.root, "captured.txt")
+        opener = Path(self.root, "fake-open")
+        opener.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> {captured}\n{extra}\n')
+        opener.chmod(0o755)
+        self.env["SWARM_OPEN"] = str(opener)
+        return captured
+
+    def click_rows(self, rows, lookups):
+        wait_for(lambda: self.wlog().count("[chat] lookup ") >= lookups, 10, "lookups")
         time.sleep(0.5)
         im = self.shot(f"{self.root}/click.png")
         bands = self.bands(im)
-        for n, b in enumerate(bands[:3], 1):
-            self.move(*self.last_light(im, b))
-            wait_for(lambda: self.wlog().count("[chat] hover kind=code ") >= n, 5, f"hover over ref {n}")
+        for row in rows:
+            n = self.wlog().count("[chat] hover kind=code ") + 1
+            self.move(*self.last_light(im, bands[row]))
+            wait_for(lambda: self.wlog().count("[chat] hover kind=code ") >= n, 5, f"hover over row {row}")
             subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
             time.sleep(0.5)
-            self.away(n)
+            self.away(self.wlog().count("[chat] hover hidden why=leave") + 1)
         time.sleep(1)
         self.assertNotIn("Traceback", self.wlog())
-        return repo.resolve(), head, captured.read_text().splitlines() if captured.exists() else []
+
+    def test_click_commit_opens_github_only_once_on_origin(self):
+        repo = Path(self.root, "repo")
+        repo.mkdir()
+        pushed = code_repo(repo)
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "remote", "add", "origin", "git@github.com:own/proj.git"], check=True, timeout=10)
+        subprocess.run([*git, "update-ref", "refs/remotes/origin/main", pushed], check=True, timeout=10)
+        (repo / "src" / "lex.py").write_text("".join(f"z{i} = {i}\n" for i in range(600)))
+        subprocess.run([*git, "commit", "-q", "-am", "Grow the lexer"], check=True, timeout=10)
+        local = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
+        subprocess.run([*git, "update-ref", "refs/remotes/fork/main", local], check=True, timeout=10)
+        captured = self.fake_opener()
+        self.start(cwd=repo)
+        self.post("ada", f"pushed {pushed[:9]}")
+        self.post("bix", f"local {local[:9]}")
+        self.click_rows([0, 1], 2)
+        subprocess.run([*git, "remote", "set-url", "origin", "git@gitlab.com:own/proj.git"], check=True, timeout=10)
+        self.click_rows([0], 2)
+        room = Path(self.root, "g")
+        self.assertEqual(captured.read_text().splitlines(),
+                         [f"https://github.com/own/proj/commit/{pushed}", str(room / f"commit-{local[:7]}.txt"),
+                          str(room / f"commit-{pushed[:7]}.txt")])
+        self.assertIn(f"[chat] open kind=commit sha={local} why=not on origin file={room}/commit-{local[:7]}.txt",
+                      self.wlog())
+        self.assertIn(f"[chat] open kind=commit sha={pushed} why=no github origin file={room}/commit-{pushed[:7]}.txt",
+                      self.wlog())
+        text = (room / f"commit-{local[:7]}.txt").read_text().splitlines()
+        self.assertTrue(text[0].startswith(f"commit {local}"), text[0])
+        self.assertIn("+++ b/src/lex.py", text)
+        self.assertEqual(len(text), 401, "capped with a note")
 
     def test_click_shows_files_and_opens_commits(self):
         repo, head, got = self.click_refs({})
