@@ -667,7 +667,7 @@ class TestRealOpen(unittest.TestCase):
             thread.join(30)
         self.assertFalse(thread.is_alive(), "reveal still running after 30s")
         print(err.getvalue(), file=sys.stderr, end="", flush=True)
-        self.assertRegex(err.getvalue(), r"\[chat\] open kind=file .* with=shell32 code=(?!0\b)")
+        self.assertRegex(err.getvalue(), r"\[chat\] open kind=file .* with=powershell code=(?!0\b)")
         self.assertIn(f"[chat] open path={self.dir} with=startfile", err.getvalue())
         self.poll(probe, "explorer window on the folder after the fallback")
 
