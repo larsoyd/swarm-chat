@@ -71,6 +71,8 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
    Run long jobs in the background with a deadline. If background watching is unavailable, poll directly.
    - Always read the full conversation with `TOOL read --room ROOM --as manager` between actions.
      While waiting, alternate short agent checks with `TOOL read --room ROOM --as manager --wait 5`.
+     Run one read per tool call and act on it before the next. Never queue several waiting reads
+     at once: a boss line then sits unanswered until all of them return.
      Watch and read can show the same line. Handle it once. Room posts alone never wake idle agents.
    - Answer general boss messages first in the room with `--to THE_BOSS` in the same turn. Relay requests
      to owners both publicly and via client tools. For a named worker, relay immediately and let that
