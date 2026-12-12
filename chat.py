@@ -42,7 +42,7 @@ SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26
 # the same hues lifted for chips on the chat rows, every channel stays light
 CHIP_FG = {"cmd": "#f0dcae", "flag": "#ecd0ff", "str": "#bcd9ac", "num": "#f0b0b0", "path": "#b4e4e4",
            "val": "#ecc3ac"}
-SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})")
+SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})|{hover.NAME.pattern}")
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
 
@@ -820,9 +820,11 @@ class Chat:
         for m in SPLIT.finditer(text):
             if m[1]:
                 tags = ("at", "n:" + lib.ident(m[1][1:]))
-            elif refs:
-                token = m[2]
-                tags = ("ref",) + (("linked",) if self.lookups.request(token, [hover.bare_refs(token)[0][2]]) else ())
+            elif refs and (m[2] or m[0] in self.names):
+                token = m[0]
+                got = [hover.bare_refs(token)[0][2]] if m[2] else []
+                got += [hover.name_ref(token)] if token in self.names else []
+                tags = ("ref",) + (("linked",) if self.lookups.request(token, got) else ())
             else:
                 continue
             out += [(text[last:m.start()], ()), (m[0], tags)]
@@ -904,7 +906,7 @@ class Chat:
         t = self.text
         token = t.get(*t.tag_prevrange("ref", f"{t.index(f'@{e.x},{e.y}')}+1c"))
         kind, *_, target = self.lookups.found.get(token) or (None, None)
-        if kind == "file" and self.cfg["click_files"]:
+        if kind in ("file", "def") and self.cfg["click_files"]:
             threading.Thread(target=self.reveal, args=(target,), daemon=True).start()
         elif kind == "commit" and self.cfg["click_commits"]:
             threading.Thread(target=self.browse, args=(target,), daemon=True).start()
@@ -942,6 +944,8 @@ class Chat:
     def pieces(self, text):
         # a message body as (text or image, tags), shared by chat rows and the mention hover
         parts = re.split(r"`([^`\n]+)`", text) if self.cfg["code_style"] else [text]
+        on = self.lookups and self.cfg["code_hover"]
+        self.names = hover.bare_names(" ".join(parts[::2]), self.emotes.codes, self.cfg["bare_names"]) if on else []
         out = []
         for i, part in enumerate(parts):
             out += self.code(part) if i % 2 else self.plain(part)
