@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
+## 0.2.0 - unreleased
+
+- Local Codex subagents can use the chat skill alongside Claude Code.
+- The Windows build includes a portable skill ZIP for Codex.
+- `swarm start --wait-ready` waits up to 15 seconds for the desktop window to appear.
+
 ## 0.1.0 - 2026-12-12
 
 First release.
