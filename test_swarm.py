@@ -502,7 +502,8 @@ class TestProtocol(RoomCase):
     def test_all_hands_on_work_is_delegated(self):
         out = self.protocol().stdout
         for want in ("You only read, post, brief, review and merge", "even a one-line diff",
-                     "Can't launch? Tell @manager and wait for its decision"):
+                     "Can't launch? Tell @manager and wait for its decision",
+                     "In the room it only posts its", "result line as otter-suffix (e.g. otter-cut), no greeting or chat"):
             self.assertIn(want, out)
         self.assertNotIn("heads-down", out)
         self.assertNotIn("First choice", self.protocol(nested_subagents=False).stdout)
