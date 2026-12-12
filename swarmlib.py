@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import time
@@ -27,6 +28,13 @@ def label(name):
 
 def ident(name):
     return BOSS if name and name.lower() in (BOSS, BOSS_NAME.lower()) else name
+
+
+def command(path, frozen, windows=WINDOWS):
+    # the swarm command as a shell line, quoted like the codex table in the skill
+    if not windows:
+        return shlex.quote(path)
+    return f'& "{path}"' if frozen else f'python "{path}"'
 
 
 def root():

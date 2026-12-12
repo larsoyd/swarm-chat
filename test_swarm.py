@@ -20,6 +20,8 @@ CMD = [os.environ["SWARM_EXE"]] if os.environ.get("SWARM_EXE") else [sys.executa
 sys.path.insert(0, str(HERE))
 import swarmlib  # noqa: E402
 
+PRINTED = swarmlib.command(Path(CMD[-1]).resolve().as_posix(), bool(os.environ.get("SWARM_EXE")))
+
 SHOT = os.environ.get("SWARM_SHOT", str(Path(tempfile.gettempdir()) / "swarm-chat.png"))
 
 
@@ -77,9 +79,9 @@ class TestCli(RoomCase):
         cmds["read"] = cmds["read"].replace(" [--wait SECS]", "")
         output = {}
         for name in ("claims", "read", "post"):
-            exe, *args = shlex.split(cmds[name], posix=not swarmlib.WINDOWS)
-            self.assertTrue(Path(exe).is_absolute(), exe)
-            r = run(*args, cwd=self.root, env=self.env)
+            self.assertTrue(cmds[name].startswith(PRINTED + " "), cmds[name])
+            r = run(*shlex.split(cmds[name].removeprefix(PRINTED), posix=not swarmlib.WINDOWS), cwd=self.root,
+                    env=self.env)
             self.assertEqual(r.returncode, 0, r.stderr)
             output[name] = r.stdout
         self.assertIn("tests\totter", output["claims"])
@@ -96,9 +98,8 @@ class TestCli(RoomCase):
     def test_start_prints_commands(self):
         r = run("start", "--room", "fresh", "--no-window", env=self.env)
         self.assertIn("fresh", r.stdout)
-        self_path = Path(CMD[-1]).resolve().as_posix()
-        self.assertIn(f"{self_path} post --room fresh", r.stdout)
-        self.assertIn(f"{self_path} read --room fresh", r.stdout)
+        self.assertIn(f"{PRINTED} post --room fresh", r.stdout)
+        self.assertIn(f"{PRINTED} read --room fresh", r.stdout)
         self.assertTrue((Path(self.root) / "fresh" / "chat.jsonl").exists())
 
     def test_start_records_project_dir(self):
@@ -289,6 +290,43 @@ class TestCli(RoomCase):
         else:
             want = Path(f"/tmp/claude-{os.getuid()}/swarm")
         self.assertEqual(Path(out), want)
+
+
+class TestCommand(unittest.TestCase):
+    def test_posix_path_with_space_round_trips(self):
+        for frozen in (False, True):
+            cmd = swarmlib.command("/opt/swarm chat/it's/swarm", frozen, windows=False)
+            self.assertEqual(shlex.split(cmd), ["/opt/swarm chat/it's/swarm"])
+
+    def test_windows_forms_match_the_codex_table(self):
+        self.assertEqual(swarmlib.command("C:/path to/swarm.exe", True, windows=True), '& "C:/path to/swarm.exe"')
+        self.assertEqual(swarmlib.command("C:/path to/swarm", False, windows=True), 'python "C:/path to/swarm"')
+
+    def test_start_and_protocol_print_a_spaced_install_quoted(self):
+        root = tempfile.mkdtemp(prefix="swarm-test-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        install = Path(root, "swarm chat")
+        install.mkdir()
+        src = Path(CMD[-1])
+        for f in [src, *([] if os.environ.get("SWARM_EXE") else src.parent.glob("*.py"))]:
+            shutil.copy2(f, install)
+        exe = str(install / src.name)
+        env = dict(os.environ, SWARM_ROOT=root)
+        call = lambda *args: subprocess.run([*CMD[:-1], exe, *args], capture_output=True, text=True, env=env,
+                                            timeout=30)
+        start = call("start", "--room", "q", "--no-window")
+        self.assertEqual(start.returncode, 0, start.stderr)
+        proto = call("protocol", "--room", "q", "--as", "otter")
+        self.assertEqual(proto.returncode, 0, proto.stderr)
+        lines = re.findall(r"^(?:post|read|end): +(.*)", start.stdout, re.M) + \
+            re.findall(r"^  (?:post|read|claims): (.*?)(?:   \(|$)", proto.stdout, re.M)
+        self.assertEqual(len(lines), 6, start.stdout + proto.stdout)
+        want = Path(exe).resolve().as_posix()
+        for line in lines:
+            if swarmlib.WINDOWS:
+                self.assertTrue(line.startswith(swarmlib.command(want, bool(os.environ.get("SWARM_EXE"))) + " "), line)
+            else:
+                self.assertEqual(shlex.split(line)[0], want, line)
 
 
 class TestProtocol(RoomCase):
