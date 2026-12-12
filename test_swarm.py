@@ -1977,6 +1977,49 @@ class TestOptionsLayout(unittest.TestCase):
         self.check(28)
 
 
+OPTIONS_PLACE = """\
+import json, sys, tkinter as tk, types
+import chat, settings
+root = tk.Tk()
+root.geometry(sys.argv[1])
+root.update()
+fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(),
+                             emotes=types.SimpleNamespace(badge=lambda name: None), size=11)
+win = chat.Options(fake).win
+for _ in range(3):
+    root.update()
+box = lambda w: [w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()]
+print(json.dumps({"chat": box(root), "dialog": box(win), "screen": [win.winfo_screenwidth(), win.winfo_screenheight()]}))
+"""
+
+
+class TestOptionsPlace(unittest.TestCase):
+    def place(self, geometry):
+        root = tempfile.mkdtemp(prefix="swarm-options-place-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        with gui_display() as display:
+            r = subprocess.run([sys.executable, "-c", OPTIONS_PLACE, geometry], capture_output=True, text=True,
+                               timeout=30, cwd=HERE, env=gui_env(root, display))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout.splitlines()[-1])
+        return got["chat"], got["dialog"], got["screen"]
+
+    def test_dialog_opens_centred_over_the_chat(self):
+        (cx, cy, cw, ch), (dx, dy, dw, dh), _ = self.place("600x500+250+200")
+        where = f"chat={cx},{cy} {cw}x{ch} dialog={dx},{dy} {dw}x{dh}"
+        self.assertLessEqual(abs((dx + dw / 2) - (cx + cw / 2)), 4, where)
+        self.assertLessEqual(abs((dy + dh / 2) - (cy + ch / 2)), 4, where)
+
+    def test_dialog_stays_on_screen_beside_an_edge(self):
+        (cx, cy, cw, ch), (dx, dy, dw, dh), (sw, sh) = self.place("300x300+720+460")
+        where = f"chat={cx},{cy} {cw}x{ch} dialog={dx},{dy} {dw}x{dh} screen={sw}x{sh}"
+        self.assertGreater(dw / 2, sw - (cx + cw / 2), f"centring alone would run off the right {where}")
+        self.assertGreaterEqual(min(dx, dy), 0, where)
+        self.assertLessEqual(dx + dw, sw, where)
+        self.assertLessEqual(dy + dh, sh, where)
+        self.assertEqual((dx + dw, dy + dh), (sw, sh), f"pushed back only as far as the screen edge {where}")
+
+
 # keep short hashes reproducible so they contain both letters and digits
 COMMIT_ENV = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
 

@@ -486,7 +486,12 @@ class Options:
         self.list.selection_set(0)
         self.show(next(iter(self.pages)))
         win.update_idletasks()
-        win.minsize(win.winfo_reqwidth(), win.winfo_reqheight())
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        win.minsize(w, h)
+        # centred over the chat window, pulled back on screen near an edge
+        x = chat.tk.winfo_rootx() + (chat.tk.winfo_width() - w) // 2
+        y = chat.tk.winfo_rooty() + (chat.tk.winfo_height() - h) // 2
+        win.geometry(f"+{max(0, min(x, win.winfo_screenwidth() - w))}+{max(0, min(y, win.winfo_screenheight() - h))}")
         win.after(100, self.list.focus_force)
 
     def page(self, name, keys):
