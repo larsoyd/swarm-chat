@@ -1,0 +1,28 @@
+QWidget {
+    background: #161a23;
+    color: #e5ebf5;
+    font-size: 15px;
+}
+QSizeGrip { background: transparent; width: 0; height: 0; }
+QWidget:disabled { color: #9ba6b9; }
+QPushButton {
+    background: #272f40;
+    border: 1px solid #48556c;
+    border-radius: 6px;
+    padding: 8px 16px;
+    min-width: 64px;
+}
+QPushButton:hover { background: #354259; }
+QPushButton:default { background: #63ead2; color: #102024; font-weight: bold; }
+QPushButton:default:hover { background: #93f4e3; }
+QPushButton:focus, QLineEdit:focus { border: 1px solid #8eeddb; }
+QLineEdit, QTextEdit, QPlainTextEdit {
+    background: #10141c;
+    border: 1px solid #46546b;
+    border-radius: 5px;
+    padding: 7px;
+    selection-background-color: #275c63;
+    selection-color: white;
+}
+QProgressBar { text-align: center; }
+QProgressBar::chunk { background: #227969; }

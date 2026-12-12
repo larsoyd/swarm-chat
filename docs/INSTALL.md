@@ -24,8 +24,9 @@ python3 -c "import tkinter, PIL; from PIL import features; print(tkinter.TkVersi
 
 Expect a Tk version and `True`. Windows includes the runtime.
 
-Use an empty destination under your home directory. Choose `.claude/skills/swarm-chat` for Claude Code
-or `.agents/skills/swarm-chat` for Codex. Restart the client and check that the skill appears.
+Select **Use Codex folder** for `.agents/skills/swarm-chat` or **Use Claude Code folder**
+for `.claude/skills/swarm-chat` under your home directory. Both buttons fill the path for you.
+Check that the destination is empty, finish setup and restart the client.
 
 For a Git checkout or a link to one, update the checkout with `git pull`.
 Back up local edits before removing any installation. If switching from the portable ZIP, move the entire

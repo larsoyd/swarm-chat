@@ -5,5 +5,8 @@
     <Version>{version}</Version>
     <ReleaseDate>{date}</ReleaseDate>
     <ForcedInstallation>true</ForcedInstallation>
+    <UserInterfaces>
+        <UserInterface>clients.ui</UserInterface>
+    </UserInterfaces>
     <Script>install.js</Script>
 </Package>

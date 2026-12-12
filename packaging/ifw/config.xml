@@ -7,6 +7,13 @@
     <TargetDir>@HomeDir@/.claude/skills/swarm-chat</TargetDir>
     <AllowSpaceInPath>true</AllowSpaceInPath>
     <AllowNonAsciiCharacters>true</AllowNonAsciiCharacters>
+    <WizardStyle>Classic</WizardStyle>
+    <WizardShowPageList>false</WizardShowPageList>
+    <WizardDefaultWidth>720</WizardDefaultWidth>
+    <WizardDefaultHeight>420</WizardDefaultHeight>
+    <Logo>clanker-default-72.png</Logo>
+    <TitleColor>#ebf4ff</TitleColor>
+    <StyleSheet>style.qss</StyleSheet>
     <ControlScript>controller.js</ControlScript>
     <RemoveTargetDir>false</RemoveTargetDir>
 </Installer>

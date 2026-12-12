@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+    <class>Clients</class>
+    <widget class="QWidget" name="Clients">
+        <layout class="QHBoxLayout" name="folders">
+            <item>
+                <widget class="QPushButton" name="claude">
+                    <property name="text"><string>Use Claude Code folder</string></property>
+                    <property name="autoDefault"><bool>false</bool></property>
+                </widget>
+            </item>
+            <item>
+                <widget class="QPushButton" name="codex">
+                    <property name="text"><string>Use Codex folder</string></property>
+                    <property name="autoDefault"><bool>false</bool></property>
+                </widget>
+            </item>
+        </layout>
+    </widget>
+</ui>

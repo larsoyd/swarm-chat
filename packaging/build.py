@@ -63,7 +63,10 @@ def main():
         meta.mkdir(parents=True)
         stage(package / "data", args.version)
         shutil.copy2(IFW / "controller.js", config.parent)
+        shutil.copy2(IFW / "style.qss", config.parent)
+        shutil.copy2(ROOT / "badges" / "clanker-default-72.png", config.parent)
         shutil.copy2(IFW / "install.js", meta)
+        shutil.copy2(IFW / "clients.ui", meta)
         for path in (config, meta / "package.xml"):
             xml = (IFW / path.name).read_text(encoding="utf-8")
             path.write_text(xml.format(version=args.version, date=date.today()), encoding="utf-8")

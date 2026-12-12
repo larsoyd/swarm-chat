@@ -3,8 +3,23 @@ function Component() {
         return;
     if (installer.isCommandLineInstance())
         checkTarget();
-    else
+    else {
+        component.loaded.connect(addClientButtons);
+        installer.setDefaultPageVisible(QInstaller.ComponentSelection, false);
         gui.pageById(QInstaller.ReadyForInstallation).entered.connect(function () { checkTarget(true); });
+    }
+}
+
+function addClientButtons() {
+    if (!installer.addWizardPageItem(component, "Clients", QInstaller.TargetDirectory))
+        return;
+    var buttons = component.userInterface("Clients");
+    function useFolder(client) {
+        var path = installer.value("HomeDir") + "/" + client + "/skills/swarm-chat";
+        gui.pageById(QInstaller.TargetDirectory).TargetDirectoryLineEdit.text = installer.toNativeSeparators(path);
+    }
+    buttons.claude.clicked.connect(function () { useFolder(".claude"); });
+    buttons.codex.clicked.connect(function () { useFolder(".agents"); });
 }
 
 function checkTarget(goBack) {
