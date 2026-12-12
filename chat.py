@@ -2,6 +2,7 @@
 import argparse
 import bisect
 import ctypes
+import functools
 import gc
 import importlib.util
 import json
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import weakref
 import tkinter as tk
 import tkinter.font as tkfont
@@ -120,20 +122,111 @@ def log(msg):
     print(f"[chat] {msg}", file=sys.stderr, flush=True)
 
 
-def explorer_select(path):
-    # 0 once explorer shows the folder with the file selected, a missing file has no item id
-    shell, ole = ctypes.windll.shell32, ctypes.windll.ole32
-    shell.ILCreateFromPathW.restype = ctypes.c_void_p
-    shell.ILCreateFromPathW.argtypes = (ctypes.c_wchar_p,)
-    shell.SHOpenFolderAndSelectItems.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint)
-    shell.ILFree.argtypes = (ctypes.c_void_p,)
+SVGIO_SELECTION, SVGIO_ALLVIEW = 1, 2
+# select, deselect the others, scroll to it and focus it
+SVSI_SHOW = 1 + 4 + 8 + 16
+
+
+def guid(text):
+    return (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(text).bytes_le)
+
+
+class Variant(ctypes.Structure):
+    _fields_ = [("vt", ctypes.c_ushort), ("pad", ctypes.c_ushort * 3), ("ival", ctypes.c_int32),
+                ("rest", ctypes.c_byte * (2 * ctypes.sizeof(ctypes.c_void_p) - 4))]
+
+
+@functools.cache
+def shell32():
+    vp, shell, ole = ctypes.c_void_p, ctypes.windll.shell32, ctypes.windll.ole32
+    for lib_, name, res, args in (
+            (shell, "ILCreateFromPathW", vp, (ctypes.c_wchar_p,)), (shell, "ILClone", vp, (vp,)),
+            (shell, "ILFindLastID", vp, (vp,)), (shell, "ILRemoveLastID", ctypes.c_bool, (vp,)),
+            (shell, "ILIsEqual", ctypes.c_bool, (vp, vp)), (shell, "ILFree", None, (vp,)),
+            (shell, "SHOpenFolderAndSelectItems", ctypes.HRESULT, (vp, ctypes.c_uint, vp, ctypes.c_uint)),
+            (ole, "CoInitialize", ctypes.c_long, (vp,)), (ole, "CoUninitialize", None, ()),
+            (ole, "CoTaskMemFree", None, (vp,)),
+            (ole, "CoCreateInstance", ctypes.HRESULT, (vp, vp, ctypes.c_uint, vp, vp))):
+        fn = getattr(lib_, name)
+        fn.restype, fn.argtypes = res, args
+    return shell, ole
+
+
+def call(obj, index, types, *args, restype=ctypes.HRESULT if os.name == "nt" else None):
+    # entry index of a com object's vtable, a failed hresult raises OSError
+    return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *types)(index, "call")(obj, *args)
+
+
+def grab(held, obj, index, types, *args):
+    # a pointer handed back through the last argument, interfaces go on held for release
+    p = ctypes.c_void_p()
+    call(obj, index, [*types, ctypes.c_void_p], *args, ctypes.byref(p))
+    if p.value:
+        held.append(p)
+    return p
+
+
+def explorer_selection(windows, folder, child):
+    # selected count on folder's explorer views, child is selected where none is, None until one is ready
+    vp, ref, (shell, ole) = ctypes.c_void_p, ctypes.byref, shell32()
+    count, seen = ctypes.c_long(), None
+    call(windows, 7, [vp], ref(count))
+    for i in range(count.value):
+        held = []
+        try:
+            disp = grab(held, windows, 8, [Variant], Variant(vt=3, ival=i))
+            if not disp.value:
+                continue
+            provider = grab(held, disp, 0, [vp], ref(guid("6D5140C1-7436-11CE-8034-00AA006009FA")))
+            browser = grab(held, provider, 3, [vp, vp], ref(guid("4C96BE40-915C-11CF-99D3-00AA004AE837")),
+                           ref(guid("000214E2-0000-0000-C000-000000000046")))
+            view = grab(held, browser, 15, [])
+            items = grab(held, view, 0, [vp], ref(guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE")))
+            persist = grab(held, items, 5, [vp], ref(guid("1AC3D9F0-175C-11D1-95BE-00609797EA4F")))
+            current = grab([], persist, 5, [])
+            same = shell.ILIsEqual(current, folder)
+            ole.CoTaskMemFree(current)
+            total, selected = ctypes.c_int(), ctypes.c_int()
+            if not same or call(items, 7, [ctypes.c_uint, vp], SVGIO_ALLVIEW, ref(total)) or not total.value:
+                continue
+            call(items, 7, [ctypes.c_uint, vp], SVGIO_SELECTION, ref(selected))
+            if not selected.value:
+                call(view, 14, [vp, ctypes.c_uint], child, SVSI_SHOW)
+            seen = max(seen or 0, selected.value)
+        except OSError:
+            continue
+        finally:
+            for p in reversed(held):
+                call(p, 2, [], restype=ctypes.c_ulong)
+    return seen
+
+
+def explorer_select(path, secs=5):
+    # 0 once an explorer window on the folder has kept the file selected for two looks
+    shell, ole = shell32()
     pidl = shell.ILCreateFromPathW(str(path))
     if not pidl:
-        return "no item id"
+        return "no_item_id"
+    folder, windows = shell.ILClone(pidl), ctypes.c_void_p()
     started = ole.CoInitialize(None) >= 0
     try:
-        return shell.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+        shell.ILRemoveLastID(folder)
+        shell.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+        ole.CoCreateInstance(guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"), None, 0x17,
+                             guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), ctypes.byref(windows))
+        # a fresh window drops the selection it was opened with, so it is set again once the view lists items
+        deadline, kept, seen = time.monotonic() + secs, 0, None
+        while kept < 2:
+            if time.monotonic() > deadline:
+                return "no_window" if seen is None else "not_selected"
+            time.sleep(0.25)
+            seen = explorer_selection(windows, folder, shell.ILFindLastID(pidl))
+            kept = kept + 1 if seen else 0
+        return 0
     finally:
+        if windows.value:
+            call(windows, 2, [], restype=ctypes.c_ulong)
+        shell.ILFree(folder)
         shell.ILFree(pidl)
         if started:
             ole.CoUninitialize()
