@@ -55,7 +55,8 @@ and type. A word longer than the cap is split hard. Nothing is lost, and an imag
   `boss_clanker_image` points at your own PNG to wear instead. A missing or unreadable file logs a `[badge]` line
   and the chosen variant stays. Its Browse button asks the desktop portal's FileChooser on Linux, shown over the
   options window with PNG images as the first filter. A cancel there leaves the path as it was. Without a portal
-  answer (no portal, or no PyGObject for `/usr/bin/python3`) the Tk file dialog opens instead.
+  answer (no portal, no PyGObject for `/usr/bin/python3`, or a pick the portal fails) the Tk file
+  dialog opens instead.
 - Twitch badge images share the emote cache.
 
 ## Emotes
