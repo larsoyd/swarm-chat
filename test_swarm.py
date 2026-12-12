@@ -2179,8 +2179,8 @@ class TestWindow(unittest.TestCase):
         px = im.load()
         under = lambda f: [y for x in range(im.width) for y in range(bands[3][1] + 1, im.height) if f(px[x, y])]
         self.assertTrue(under(lambda p: p == gold), "replied name in gold inside the frame under the row")
-        code_bg = tuple(int(chat.CODE_BG[i:i + 2], 16) for i in (1, 3, 5))
-        self.assertGreater(len(under(lambda p: p == code_bg)), 200, "code chip styled like the chat row")
+        code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertGreater(len(under(lambda p: p == code_fg)), 20, "code chip styled like the chat row")
         self.assertGreater(len(under(MAGENTA)), 100, "emote drawn as an image")
         self.assertIn("[chat] cursor kind=mention value=hand2", self.wlog())
         maps = [l for l in self.wlog().splitlines() if "[chat] hover mapped" in l]
@@ -2217,9 +2217,9 @@ class TestWindow(unittest.TestCase):
         im = self.shot(str(Path(SHOT).with_name("swarm-code.png")))
         px, bands = im.load(), self.bands(im)
         self.assertEqual(len(bands), 5, f"five rows, the last joins the empty area {bands}")
-        code_bg = tuple(int(chat.CODE_BG[i:i + 2], 16) for i in (1, 3, 5))
-        self.assertGreater(sum(px[x, y] == code_bg for x in range(700) for y in range(bands[0][0], bands[0][1])), 500,
-                           "code span has its own background")
+        code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertGreater(sum(px[x, y] == code_fg for x in range(700) for y in range(bands[0][0], bands[0][1])), 20,
+                           "code span has its own colour")
         dim = tuple(int(chat.LINK[i:i + 2], 16) for i in (1, 3, 5))
         for b in bands[2:4]:
             run = max(sum(1 for x in range(150, 700) if px[x, y] == dim) for y in range(b[0], b[1]))
@@ -2253,6 +2253,23 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: "[chat] hover hidden why=scroll" in self.wlog(), 5, "hidden on scroll")
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_code_chip_sits_inside_the_text_line(self):
+        import chat
+        self.start()
+        self.post("ada", "try `--resume` next")
+        wait_for(lambda: "shown ada: try `--resume` next" in self.wlog(), 5, "chip row")
+        time.sleep(0.5)
+        im = self.shot(str(Path(SHOT).with_name("swarm-chip.png")))
+        px, band = im.load(), self.bands(im)[0]
+        code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
+        chip = [(x, y) for x in range(im.width) for y in range(band[0], band[1] + 1) if px[x, y] == code_fg]
+        self.assertTrue(chip, "chip in its own colour")
+        xs, ys = [x for x, _ in chip], [y for _, y in chip]
+        light = {y for x in range(60, 200) for y in range(band[0], band[1] + 1) if min(px[x, y]) > 200}
+        self.assertLessEqual(max(ys) - min(ys), max(light) - min(light), "chip glyphs no taller than the text")
+        self.assertEqual({px[x, band[0] + 1] for x in range(min(xs), max(xs))}, {px[5, band[0] + 1]},
+                         "no block behind the chip")
+
     def test_hovers_off_by_setting(self):
         import chat
         Path(self.env["SWARM_CONFIG"]).write_text(json.dumps(
@@ -2272,8 +2289,8 @@ class TestWindow(unittest.TestCase):
         time.sleep(0.5)
         im = self.shot(str(Path(SHOT).with_name("swarm-hover-off.png")))
         px, bands = im.load(), self.bands(im)
-        code_bg = tuple(int(chat.CODE_BG[i:i + 2], 16) for i in (1, 3, 5))
-        self.assertLess(sum(px[x, y] == code_bg for x in range(700) for y in range(bands[2][0], bands[2][1])), 50,
+        code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertLess(sum(px[x, y] == code_fg for x in range(700) for y in range(bands[2][0], bands[2][1])), 5,
                         "no code style")
         pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
         gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
@@ -2292,7 +2309,7 @@ class TestWindow(unittest.TestCase):
         repo = Path(self.root, "repo")
         repo.mkdir()
         code_repo(repo)
-        code_bg = tuple(int(chat.CODE_BG[i:i + 2], 16) for i in (1, 3, 5))
+        code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
         kinds = {"mention_hover": "mention", "code_hover": "code", "image_hover": "image"}
         for key in [None, *kinds]:
             Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({key: False} if key else {}))
@@ -2310,7 +2327,7 @@ class TestWindow(unittest.TestCase):
             px, bands = im.load(), self.bands(im)
             centre = lambda pts: (sum(p[0] for p in pts) // len(pts), sum(p[1] for p in pts) // len(pts))
             gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
-            chip = [(x, y) for x in range(150, 700) for y in range(*bands[2][:2]) if px[x, y] == code_bg]
+            chip = [(x, y) for x in range(150, 700) for y in range(*bands[2][:2]) if px[x, y] == code_fg]
             pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
             for n, pts in enumerate((gold, chip, pink), 1):
                 self.move(*centre(pts))

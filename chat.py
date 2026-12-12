@@ -34,7 +34,7 @@ PALETTE = ["#ff0000", "#c6c6ff", "#00ff00", "#d62929", "#ff7f50", "#9acd32", "#f
 FIXED = {lib.BOSS: "#ffd75f", lib.SYSTEM: DIM}
 FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Liberation Sans", 11
 MONO = "Consolas" if lib.WINDOWS else "Liberation Mono"
-CODE_BG, CODE_FG, LINK, HOT = "#303030", "#e6e6e6", "#7f8ca3", "#2c3442"
+CODE, LINK, HOT = "#b0cce9", "#7f8ca3", "#2c3442"
 HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
 # muted code colours for the dark theme, diffstat bars like git
 SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26a", "name": "#7fb4e0",
@@ -494,7 +494,6 @@ class Chat:
         self.font = tkfont.Font(family=FAMILY, size=self.size)
         self.bold = tkfont.Font(family=FAMILY, size=self.size, weight="bold")
         self.small = tkfont.Font(family=FAMILY, size=9)
-        self.mono = tkfont.Font(family=MONO, size=self.size)
         self.small_mono = tkfont.Font(family=MONO, size=self.size - 2)
         self.build_input(root)
         scroll = self.scrollbar(root)
@@ -514,7 +513,7 @@ class Chat:
             self.entry.bind(seq, lambda _e, n=pages: self.scrolled("scroll", n, "pages"))
         self.text.tag_configure("time", foreground=DIM)
         self.text.tag_configure("note", foreground=DIM)
-        self.text.tag_configure("code", background=CODE_BG, foreground=CODE_FG, font=self.mono)
+        self.text.tag_configure("code", foreground=CODE, font=self.small_mono)
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
         self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
@@ -731,7 +730,6 @@ class Chat:
         z = self.size / BASE_PT
         self.font.configure(size=self.size)
         self.bold.configure(size=self.size)
-        self.mono.configure(size=self.size)
         self.small_mono.configure(size=self.size - 2)
         pad, gap = round(8 * z), round(4 * z)
         for i, (bg, mention, own) in enumerate(zip((ROW, ALT), MENTION, OWN)):
@@ -1006,13 +1004,13 @@ class Chat:
     def measure(self, piece, tags):
         if not isinstance(piece, str):
             return piece.width()
-        font = self.mono if "code" in tags else self.bold if any(t.startswith("n:") for t in tags) else self.font
+        font = self.small_mono if "code" in tags else self.bold if any(t.startswith("n:") for t in tags) else self.font
         return font.measure(piece)
 
     def dress(self, row):
         # the hover text gets the chat's tags for code chips and names
         t = self.hover.text
-        t.tag_configure("code", background=CODE_BG, foreground=CODE_FG, font=self.mono)
+        t.tag_configure("code", foreground=CODE, font=self.small_mono)
         for _, tags in row:
             for name in (n[2:] for n in tags if n.startswith("n:")):
                 if name in self.colours:
