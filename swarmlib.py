@@ -106,21 +106,29 @@ def room_dir(room):
     return d
 
 
+def chunks(text):
+    while len(text) > MAX_TEXT:
+        cut = text.rfind(" ", 0, MAX_TEXT + 1)
+        if cut <= 0:
+            cut = MAX_TEXT
+        yield text[:cut]
+        text = text[cut:].lstrip(" ")
+    yield text
+
+
 def post(room, sender, text, to=None, kind="msg", image=None):
     text, sender, to = " ".join(text.split()), ident(sender), ident(to)
-    if len(text) > MAX_TEXT:
-        text = text[:MAX_TEXT] + f" [cut {len(text) - MAX_TEXT} chars]"
-    msg = {"ts": round(time.time(), 3), "from": sender, "to": to, "text": text, "type": kind}
+    msgs = [{"ts": round(time.time(), 3), "from": sender, "to": to, "text": part, "type": kind}
+            for part in chunks(text)]
     if image:
-        msg.update(type="image", image=os.path.abspath(image))
+        msgs[0].update(type="image", image=os.path.abspath(image))
     d = room_dir(room)
     with locked(d):
         fd = os.open(d / "chat.jsonl", os.O_WRONLY | os.O_APPEND | getattr(os, "O_BINARY", 0))
         try:
-            os.write(fd, (json.dumps(msg, ensure_ascii=False) + "\n").encode())
+            os.write(fd, "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in msgs).encode())
         finally:
             os.close(fd)
-    return msg
 
 
 def claims(room):
