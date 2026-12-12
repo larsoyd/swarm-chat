@@ -51,6 +51,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 - Linux with X11 or XWayland, Windows x64, or macOS from source
 - Python 3 with Tk and Pillow with WebP support. The Windows installer bundles them
 - On Linux, the desktop portal (`xdg-desktop-portal`, called through `gdbus`) opens files and folders. `xdg-open` opens links and is the fallback
+- On Linux, Browse opens the desktop portal's file chooser through PyGObject for `/usr/bin/python3`. Without it, Tk's file dialog opens
 - For the skill, [local Codex with subagents](https://developers.openai.com/codex/subagents/)
   or [Claude Code](https://code.claude.com/docs/en/setup). All participants share the same room directory
 - On Windows, the Claude Code watcher needs Bash from Git for Windows
