@@ -1985,11 +1985,15 @@ root.geometry(sys.argv[1])
 root.update()
 fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(),
                              emotes=types.SimpleNamespace(badge=lambda name: None), size=11)
+maps = []
+root.bind_all("<Map>", lambda e: e.widget.winfo_toplevel() is e.widget is not root and
+              maps.append([e.widget.winfo_rootx(), e.widget.winfo_rooty()]))
 win = chat.Options(fake).win
 for _ in range(3):
     root.update()
 box = lambda w: [w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()]
-print(json.dumps({"chat": box(root), "dialog": box(win), "screen": [win.winfo_screenwidth(), win.winfo_screenheight()]}))
+print(json.dumps({"chat": box(root), "dialog": box(win), "screen": [win.winfo_screenwidth(), win.winfo_screenheight()],
+                  "maps": maps}))
 """
 
 
@@ -2002,6 +2006,8 @@ class TestOptionsPlace(unittest.TestCase):
                                timeout=30, cwd=HERE, env=gui_env(root, display))
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout.splitlines()[-1])
+        # a wm may place a window when it first maps and ignore a later move
+        self.assertEqual(got["maps"][:1], [got["dialog"][:2]], f"first map lands where the dialog ends up {got}")
         return got["chat"], got["dialog"], got["screen"]
 
     def test_dialog_opens_centred_over_the_chat(self):
