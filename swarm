@@ -93,19 +93,38 @@ def cmd_claims(a):
         print(f"{task}\t{who}")
 
 
-def poll_room(room, reader, wait, accept):
-    deadline = time.monotonic() + min(600, wait)
+def unanswered(room, who):
+    # a boss line with no @name is the manager's, and it stays open until who posts again
+    msgs, _ = lib.read_from(lib.room_dir(room) / "chat.jsonl", 0)
+    pending = None
+    for m in msgs:
+        if m["from"] == lib.BOSS:
+            names = {n.lower() for n in re.findall(r"@([\w-]+)", m["text"])} or {"manager"}
+            pending = m if who.lower() in names else pending
+        elif m["from"] == who:
+            pending = None
+    return pending
+
+
+def poll_room(room, reader, wait, accept, who):
+    pending = unanswered(room, who)
+    deadline = time.monotonic() + (0 if pending else min(600, wait))
     while True:
         msgs = [m for m in lib.read_new(room, reader) if accept(m)]
         if msgs or time.monotonic() >= deadline:
             for m in msgs:
                 print(lib.line(m))
+            if pending:
+                if pending not in msgs:
+                    print(lib.line(pending))
+                print(f"[swarm] {lib.BOSS_NAME} is waiting on you, reply before reading on: "
+                      f"{SELF} post --room {room} --as {who} --to {lib.BOSS_NAME} \"text\"")
             return
         time.sleep(0.5)
 
 
 def cmd_read(a):
-    poll_room(a.room, a.sender, a.wait, lambda m: True)
+    poll_room(a.room, a.sender, a.wait, lambda m: True, a.sender)
 
 
 def cmd_watch(a):
@@ -117,7 +136,7 @@ def cmd_watch(a):
             return True
         return m["from"] != "manager" and mention.search(lib.addressed(m))
 
-    poll_room(a.room, "managerwatch", a.wait, attention)
+    poll_room(a.room, "managerwatch", a.wait, attention, "manager")
 
 
 def cmd_end(a):

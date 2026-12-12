@@ -250,8 +250,11 @@ class TestCli(RoomCase):
         args = ("watch", "--room", self.room, "--idle", "otter", "--wait", "0")
         r = run(*args, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual([line.split(" ", 1)[1] for line in r.stdout.splitlines()],
+        lines = r.stdout.splitlines()
+        self.assertEqual([line.split(" ", 1)[1] for line in lines[:-1]],
                          ["pixel: @otter ready", "otter: look @manager", "THE_BOSS: hello"])
+        self.assertIn("--as manager --to THE_BOSS", lines[-1])
+        self.post("manager", "hi", to="boss")
         self.assertEqual(run(*args, env=self.env).stdout, "")
         self.assertEqual(len(self.read("manager")), 4)
         self.post("pixel", "@otter still there?")
@@ -279,6 +282,34 @@ class TestCli(RoomCase):
         self.post("bix", "ping")
         out, _ = p.communicate(timeout=10)
         self.assertIn("bix: ping", out)
+
+    def test_wait_returns_at_once_while_a_boss_line_has_no_reply(self):
+        self.boss_says("@ada status?")
+        self.boss_says("who owns the docs?")
+        self.assertEqual(len(self.read("ada")), 3, "both boss lines and one hint")
+        self.assertEqual(len(self.read("bix")), 2)
+        self.read("manager")
+        run("watch", "--room", self.room, "--wait", "0", env=self.env)
+        for who, cmd, pending in (("ada", "read", "THE_BOSS: @ada status?"), ("ada", "read", "THE_BOSS: @ada status?"),
+                                  ("manager", "read", "THE_BOSS: who owns the docs?"),
+                                  ("manager", "watch", "THE_BOSS: who owns the docs?")):
+            t = time.monotonic()
+            r = run(cmd, "--room", self.room, *(["--as", who] if cmd == "read" else []), "--wait", "20", env=self.env)
+            self.assertLess(time.monotonic() - t, 1, f"{who} {cmd} blocked with the boss waiting")
+            lines = r.stdout.splitlines()
+            self.assertEqual(lines[0].partition(" ")[2], pending)
+            self.assertIn(f"--as {who} --to THE_BOSS", lines[1])
+        t = time.monotonic()
+        self.assertEqual(self.read("bix", "--wait", "1"), [], "a boss line for others does not stop bix")
+        self.assertGreater(time.monotonic() - t, 0.9)
+        self.post("ada", "on it", to="boss")
+        self.post("manager", "cog owns the docs")
+        self.read("ada")
+        self.read("manager")
+        for who in ("ada", "manager"):
+            t = time.monotonic()
+            self.assertEqual(self.read(who, "--wait", "1"), [], f"{who} replied, so the wait blocks again")
+            self.assertGreater(time.monotonic() - t, 0.9)
 
     def test_concurrent_posts_do_not_corrupt(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import swarmlib\n"
