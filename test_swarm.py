@@ -617,6 +617,14 @@ class TestSettings(unittest.TestCase):
         self.assertIn(str(self.path), logs.output[0])
         self.assertIn("JSONDecodeError", logs.output[0])
 
+    def test_non_object_file_is_logged(self):
+        import settings
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text("[1, 2]")
+        with self.assertLogs("swarm.cfg") as logs:
+            self.assertEqual(settings.load(self.path), settings.DEFAULTS)
+        self.assertIn("not an object", logs.output[0])
+
     def test_path_follows_env(self):
         import settings
         os.environ["SWARM_CONFIG"] = str(self.path)

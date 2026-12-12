@@ -42,6 +42,7 @@ def load(file=None):
         log.warning(f"[cfg] unreadable path={file} err={type(e).__name__}: {e}, using defaults")
         saved = {}
     if not isinstance(saved, dict):
+        log.warning(f"[cfg] unreadable path={file} err=not an object but {type(saved).__name__}, using defaults")
         saved = {}
     return {k: valid(k, saved.get(k)) for k in DEFAULTS}
 
