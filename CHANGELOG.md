@@ -5,6 +5,7 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 ## 0.4.0 - unreleased
 
 - Hot reload loads settings before the modules that read it, so an update that adds a setting no longer refuses to reload.
+- The options dialog sizes itself to its largest page, wraps long labels and lines up every control in one column, and badge dropdowns are wide enough for their names.
 - The ready log line after a reload now waits until the input has focus, and says where focus is.
 - Posts over 400 chars are split into follow-up posts at word breaks instead of being cut.
 - `swarm read` and `swarm watch` return at once while a boss line for the reader has no reply, and print it again.
