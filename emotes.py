@@ -20,8 +20,8 @@ JOB_BADGES = {
     "ferris": ["turbo"],
     "otter": ["turbo"],
 }
-# robot badge for every bot, callsigns without their own drawing get default
-CLANKERS = ["default", "manager", "pixel", "scout", "ferris", "otter", "rivet", "bolt"]
+# robot badge for every bot, others get default, boss is only worn by choice
+CLANKERS = ["default", "manager", "pixel", "scout", "ferris", "otter", "rivet", "bolt", "boss"]
 BADGE_DIR = Path(__file__).resolve().parent / "badges"
 TTL = 24 * 3600
 UA = "swarm-chat"
@@ -96,6 +96,8 @@ BADGES = {
     "founder": "511b78a9-ab37-472f-9569-457753bbe7d3", "glitchcon": "1d4b03b9-51ea-42c9-8f29-698e3c85be3d",
 }
 def badge_source(badge, px):
+    if local(badge):
+        return badge
     # smallest drawn size that still covers px, like chatterino's 1x 2x 3x pick
     step = 0 if px <= 18 else 1 if px <= 36 else 2
     if badge.startswith("clanker-"):
@@ -103,10 +105,32 @@ def badge_source(badge, px):
     return f"https://static-cdn.jtvnw.net/badges/v1/{BADGES[badge]}/{step + 1}"
 
 
-def badges_for(name):
-    if name == "boss":
-        return JOB_BADGES["boss"]
-    return JOB_BADGES.get(name, []) + [f"clanker-{name if name in CLANKERS else 'default'}"]
+def badges_for(name, cfg):
+    if name != "boss":
+        return JOB_BADGES.get(name, []) + [f"clanker-{name if name in CLANKERS else 'default'}"]
+    own = cfg["boss_clanker_image"] and str(Path(cfg["boss_clanker_image"]).expanduser().resolve())
+    bot = own if own and readable(own, mtime(own)) else f"clanker-{cfg['boss_clanker']}"
+    return [b for b in (cfg["boss_badge"], bot) if b not in ("none", "clanker-none")]
+
+
+def mtime(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
+@cache
+def readable(path, stamp):
+    # stamp is the file's mtime so a fixed or replaced file is checked again
+    from PIL import Image
+    try:
+        with Image.open(path) as im:
+            im.verify()
+        return True
+    except (OSError, SyntaxError, ValueError) as e:
+        log(f"own image unreadable path={path} err={type(e).__name__}: {e}", "badge")
+        return False
 
 
 def cache_dir():
@@ -118,8 +142,8 @@ def local(src):
     return Path(src).is_absolute()
 
 
-def log(msg):
-    print(f"[emotes] {msg}", file=sys.stderr, flush=True)
+def log(msg, tag="emotes"):
+    print(f"[{tag}] {msg}", file=sys.stderr, flush=True)
 
 
 def http_get(url):

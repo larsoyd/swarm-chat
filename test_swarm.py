@@ -262,23 +262,36 @@ class TestCli(RoomCase):
         self.post("ada", "mine")
         self.assertEqual(self.read("ada"), [])
 
-    def test_long_text_truncated(self):
-        self.post("ada", "x" * 1000)
-        msg = json.loads(Path(self.root, self.room, "chat.jsonl").read_text().splitlines()[0])
-        self.assertLessEqual(len(msg["text"]), swarmlib.MAX_TEXT + 20)
-        self.assertIn("[cut ", msg["text"])
+    def chat(self):
+        return [json.loads(l) for l in Path(self.root, self.room, "chat.jsonl").read_text().splitlines()]
 
-    def test_long_post_warns_the_poster(self):
+    def test_long_post_splits_at_spaces(self):
+        text = " ".join(f"w{i:03d}" for i in range(200))
+        self.post("ada", text, to="bix")
+        msgs = self.chat()
+        self.assertEqual(len(msgs), 3)
+        self.assertTrue(all(len(m["text"]) <= swarmlib.MAX_TEXT for m in msgs))
+        self.assertEqual(" ".join(m["text"] for m in msgs), text)
+        self.assertEqual({(m["from"], m["to"], m["type"]) for m in msgs}, {("ada", "bix", "msg")})
+
+    def test_long_word_is_hard_split(self):
         r = run("post", "--room", self.room, "--as", "ada", "  " + "y" * 437 + "\n\n", env=self.env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stderr, "[swarm] posted cut at 400 chars, 37 over. it is in the room, do not repost, "
-                                   "keep later posts shorter\n")
-        msg = json.loads(Path(self.root, self.room, "chat.jsonl").read_text().splitlines()[0])
-        self.assertEqual(msg["text"], "y" * 400 + " [cut 37 chars]")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual([m["text"] for m in self.chat()], ["y" * 400, "y" * 37])
 
-    def test_post_at_the_cap_is_quiet(self):
+    def test_long_image_post_keeps_the_image_on_the_first_chunk(self):
+        tiny_image(Path(self.root, "shot.png"), (10, 200, 30))
+        r = run("post", "--room", self.room, "--as", "pixel", "--image", "shot.png", "x" * 450, env=self.env,
+                cwd=self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        msgs = self.chat()
+        self.assertEqual([(m["type"], "image" in m, m["text"]) for m in msgs],
+                         [("image", True, "x" * 400), ("msg", False, "x" * 50)])
+
+    def test_post_at_the_cap_is_one_quiet_message(self):
         r = run("post", "--room", self.room, "--as", "ada", "z" * 400, env=self.env)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual([m["text"] for m in self.chat()], ["z" * 400])
 
     def test_half_written_line_waits(self):
         log = Path(self.root, self.room, "chat.jsonl")
@@ -525,9 +538,9 @@ class TestProtocol(RoomCase):
         self.assertIn("post --room t --as otter", r.stdout)
         self.assertIn("about one message in 3 carries an emote", r.stdout)
         self.assertIn("personality temperature is 0.5", r.stdout)
-        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop", "heads-down",
+        for want in ("never doubled", "KappaPride", '"Kappa," and "(LUL)"', '"@NAME text"', "crop",
                      "setsid timeout", '-- "brief"', "--resume UUID", "codex exec resume", "report file",
-                     "otter-cut", "`swarm read --wait 30`", "one read per tool call", "before anything else",
+                     "`swarm read --wait 30`", "one read per tool call", "before anything else",
                      "put @manager on anything it must act on"):
             self.assertIn(want, r.stdout)
         self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
@@ -547,6 +560,16 @@ class TestProtocol(RoomCase):
         self.assertIn("one message in 4 is banter", r.stdout)
         self.assertIn("at most 2 at a time", r.stdout)
         self.assertIn("personality temperature is 0.9", r.stdout)
+
+    def test_all_hands_on_work_is_delegated(self):
+        flat = " ".join(self.protocol().stdout.split())
+        for want in ("You only read, post, brief, review and merge", "even a one-line diff",
+                     "Can't launch? Tell @manager and wait for its decision",
+                     "and ends. It never posts in the room", "you read the report and post for it"):
+            self.assertIn(want, flat)
+        for gone in ("heads-down", "-suffix", "result line as"):
+            self.assertNotIn(gone, flat)
+        self.assertNotIn("First choice", self.protocol(nested_subagents=False).stdout)
 
     def test_toggled_sections_drop_out(self):
         on = self.protocol().stdout
@@ -1117,7 +1140,7 @@ class TestSettings(unittest.TestCase):
     def test_boss_name_is_a_short_word_on_the_you_page(self):
         import settings
         self.assertEqual(settings.DEFAULTS["boss_name"], "THE_BOSS")
-        self.assertEqual(settings.pages()["You"], ["boss_name"])
+        self.assertIn("boss_name", settings.pages()["You"])
         for good in ("Chief", "a", "x_9", "A" * 25):
             self.assertEqual(settings.valid("boss_name", good), good)
         for bad in ("", "A" * 26, "two words", "a-b", "@chief", "ch\u00efef", "chief\n", 7, "swarm", "Manager"):
@@ -1179,7 +1202,8 @@ settings.SPEC["zz_size"] = ("small", "Zebra", "A size")
 settings.DEFAULTS["zz_size"] = "small"
 settings.CHOICES["zz_size"] = ("small", "large", "huge")
 root = tk.Tk()
-dialog = chat.Options(types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load()))
+dialog = chat.Options(types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(),
+                                           emotes=types.SimpleNamespace(badge=lambda name: None), size=11))
 row = [w for w in dialog.frames["Zebra"].winfo_children() if isinstance(w, tk.Frame)][-1]
 box = [w for w in row.winfo_children() if w.winfo_class() == "Menubutton"][0]
 menu = root.nametowidget(box["menu"])
@@ -1249,6 +1273,100 @@ class TestNamedBossWindow(unittest.TestCase):
         self.assertEqual(got["gold"], "#ffd75f")
         self.assertEqual(got["rows"], ["mention", "mention", "own", "row", "mention"])
         self.assertEqual(got["agents"], ["ada", "cog", "bix", "dee"], "the boss stays out of the agent list")
+
+
+BADGE_DIALOG = """\
+import json, tkinter as tk, types
+import chat, settings
+root = tk.Tk()
+made = {}
+def badge(name):
+    # a failed badge comes back as None, like the real cache
+    if name == "glitchcon":
+        return None
+    made[name] = made.get(name) or tk.PhotoImage(width=4, height=4)
+    return made[name]
+fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(), emotes=types.SimpleNamespace(badge=badge),
+                             size=22)
+dialog = chat.Options(fake)
+out = {}
+for key in ("boss_badge", "boss_clanker"):
+    row = [w for w in dialog.frames["You"].winfo_children() if isinstance(w, tk.Frame)][list(settings.pages()["You"]).index(key)]
+    box = [w for w in row.winfo_children() if w.winfo_class() == "Menubutton"][0]
+    menu = root.nametowidget(box["menu"])
+    names = {str(p): n for n, p in made.items()}
+    # rows without a badge get a spacer as wide as one, reported by its width
+    look = lambda img: names.get(str(img)) or f"blank{root.tk.call('image', 'width', img)}"
+    entries = {menu.entrycget(i, "label"): look(menu.entrycget(i, "image")) for i in range(menu.index("end") + 1)}
+    before = names.get(str(box.cget("image")))
+    menu.invoke(list(entries).index(settings.CHOICES[key][2]))
+    out[key] = {"entries": entries, "before": before, "after": names.get(str(box.cget("image")))}
+print(json.dumps(out))
+"""
+
+
+BROWSE_DIALOG = """\
+import json, sys, tkinter as tk, types
+from tkinter import filedialog
+import chat, settings
+root = tk.Tk()
+asked = []
+def ask(**kw):
+    asked.append(kw)
+    return sys.argv[1] if len(asked) == 1 else ""
+filedialog.askopenfilename = ask
+fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(),
+                             emotes=types.SimpleNamespace(badge=lambda name: None), size=11)
+dialog = chat.Options(fake)
+row = [w for w in dialog.frames["You"].winfo_children() if isinstance(w, tk.Frame)][
+    list(settings.pages()["You"]).index("boss_clanker_image")]
+button = [w for w in row.winfo_children() if w.winfo_class() == "Button"][0]
+button.invoke()
+picked = dialog.vars["boss_clanker_image"].get()
+button.invoke()
+kept = dialog.vars["boss_clanker_image"].get()
+dialog.apply()
+print(json.dumps({"label": button.cget("text"), "picked": picked, "kept": kept,
+                  "types": [list(t) for t in asked[0]["filetypes"]], "parent": str(asked[0]["parent"]) == str(dialog.win),
+                  "saved": json.loads(settings.path().read_text())["boss_clanker_image"]}))
+"""
+
+
+class TestBrowseOwnBadge(unittest.TestCase):
+    def test_browse_fills_the_own_badge_path(self):
+        root = tempfile.mkdtemp(prefix="swarm-browse-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        own = str(Path(root, "me.png"))
+        with Xvfb() as x:
+            r = subprocess.run([sys.executable, "-c", BROWSE_DIALOG, own], capture_output=True, text=True, timeout=30,
+                               cwd=HERE, env=gui_env(root, x.display))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout.splitlines()[-1])
+        self.assertEqual(got["label"], "Browse...")
+        # a cancelled pick keeps the path already there
+        self.assertEqual((got["picked"], got["kept"], got["saved"]), (own, own, own))
+        self.assertEqual(got["types"][0], ["PNG images", "*.png"])
+        self.assertTrue(got["parent"])
+
+
+class TestBadgeChoiceDialog(unittest.TestCase):
+    def test_badge_choices_show_their_badge(self):
+        import emotes
+        import settings
+        root = tempfile.mkdtemp(prefix="swarm-badge-choice-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        with Xvfb() as x:
+            r = subprocess.run([sys.executable, "-c", BADGE_DIALOG], capture_output=True, text=True, timeout=30,
+                               cwd=HERE, env=gui_env(root, x.display))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout.splitlines()[-1])
+        jobs = {b: "blank36" if b in ("none", "glitchcon") else b for b in settings.CHOICES["boss_badge"]}
+        bots = {v: "blank36" if v == "none" else f"clanker-{v}" for v in settings.CHOICES["boss_clanker"]}
+        self.assertEqual(got["boss_badge"]["entries"], jobs)
+        self.assertEqual(got["boss_clanker"]["entries"], bots)
+        self.assertEqual([got[k]["before"] for k in ("boss_badge", "boss_clanker")], ["broadcaster", None])
+        self.assertEqual([got[k]["after"] for k in ("boss_badge", "boss_clanker")],
+                         [list(emotes.BADGES)[1], "clanker-" + emotes.CLANKERS[1]])
 
 
 # keep short hashes reproducible so they contain both letters and digits
@@ -1564,12 +1682,77 @@ class TestBadges(unittest.TestCase):
 
     def test_clanker_after_job_badge(self):
         import emotes
+        import settings
         want = {"boss": ["broadcaster"], "manager": ["moderator", "clanker-manager"],
                 "pixel": ["artist", "clanker-pixel"], "ferris": ["turbo", "clanker-ferris"],
                 "scout": ["partner", "clanker-scout"], "otter": ["turbo", "clanker-otter"],
                 "nobody": ["clanker-default"], "rivet": ["clanker-rivet"], "bolt": ["clanker-bolt"],
                 "Pixel": ["clanker-default"]}
-        self.assertEqual({n: emotes.badges_for(n) for n in want}, want)
+        self.assertEqual({n: emotes.badges_for(n, settings.DEFAULTS) for n in want}, want)
+
+    def test_boss_badge_choices(self):
+        import emotes
+        import settings
+        self.assertEqual(settings.CHOICES["boss_badge"], ["none", *emotes.BADGES])
+        self.assertEqual(settings.CHOICES["boss_clanker"], ["none", *emotes.CLANKERS])
+        self.assertIn("boss", emotes.CLANKERS)
+        self.assertEqual({k: settings.DEFAULTS[k] for k in ("boss_badge", "boss_clanker", "boss_clanker_image")},
+                         {"boss_badge": "broadcaster", "boss_clanker": "none", "boss_clanker_image": ""})
+        self.assertEqual({settings.SPEC[k][1] for k in ("boss_badge", "boss_clanker", "boss_clanker_image")}, {"You"})
+
+    def test_boss_badges_follow_settings(self):
+        import emotes
+        import settings
+        cases = {("broadcaster", "none"): ["broadcaster"], ("moderator", "boss"): ["moderator", "clanker-boss"],
+                 ("none", "pixel"): ["clanker-pixel"], ("vip", "none"): ["vip"], ("none", "none"): []}
+        for (job, bot), want in cases.items():
+            cfg = dict(settings.DEFAULTS, boss_badge=job, boss_clanker=bot)
+            self.assertEqual(emotes.badges_for("boss", cfg), want, (job, bot))
+
+    def test_boss_settings_leave_agents_alone(self):
+        import emotes
+        import settings
+        own = self.own_png()
+        cfg = dict(settings.DEFAULTS, boss_badge="none", boss_clanker="boss", boss_clanker_image=str(own))
+        self.assertEqual([emotes.badges_for(n, cfg) for n in ("pixel", "nobody", "rivet")],
+                         [["artist", "clanker-pixel"], ["clanker-default"], ["clanker-rivet"]])
+
+    def own_png(self, data=None):
+        from PIL import Image
+        d = tempfile.mkdtemp(prefix="swarm-own-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        path = Path(d, "me.png")
+        if data is None:
+            Image.new("RGBA", (40, 40), (200, 10, 90, 255)).save(path)
+        else:
+            path.write_bytes(data)
+        return path
+
+    def test_own_clanker_image_replaces_the_variant(self):
+        import emotes
+        import settings
+        own = self.own_png()
+        for bot in ("none", "pixel"):
+            cfg = dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(own))
+            self.assertEqual(emotes.badges_for("boss", cfg), ["broadcaster", str(own)])
+        self.assertEqual([emotes.badge_source(str(own), px) for px in (18, 72)], [str(own)] * 2)
+
+    def test_missing_or_broken_own_image_falls_back_to_the_variant(self):
+        import contextlib
+        import io
+        import emotes
+        import settings
+        broken = self.own_png(b"not a png")
+        missing = broken.with_name("gone.png")
+        for path in (missing, broken):
+            err = io.StringIO()
+            for bot, want in (("boss", ["broadcaster", "clanker-boss"]), ("none", ["broadcaster"])):
+                with contextlib.redirect_stderr(err):
+                    got = emotes.badges_for("boss", dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(path)))
+                self.assertEqual(got, want, (path.name, bot))
+            # one line per file, not one per chat line
+            lines = re.findall(rf"\[badge\] own image unreadable path={re.escape(str(path))} err=\w+", err.getvalue())
+            self.assertEqual(len(lines), 1, err.getvalue())
 
     def test_badge_source_by_size(self):
         import emotes
@@ -1593,6 +1776,49 @@ class TestBadges(unittest.TestCase):
         self.assertTrue(emotes.local(str(Path(tempfile.gettempdir(), "shot.png").resolve())))
         self.assertFalse(emotes.local(emotes.badge_source("moderator", 18)))
         self.assertFalse(emotes.local("https://cdn.7tv.app/emote/e1/2x.webp"))
+
+
+@unittest.skipIf(swarmlib.WINDOWS or swarmlib.MACOS, "desktop entries are a linux dock thing")
+class TestDesktopEntry(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="swarm-xdg-"))
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+
+    def entry(self):
+        lines = (self.home / "applications" / "swarm-chat.desktop").read_text().splitlines()
+        self.assertEqual(lines[0], "[Desktop Entry]")
+        return dict(line.split("=", 1) for line in lines[1:])
+
+    def test_entry_names_the_window_class_and_icon(self):
+        swarmlib.install_desktop(self.home, "/opt/my tools/swarm")
+        keys = self.entry()
+        self.assertEqual({k: keys.get(k) for k in ("Type", "Icon", "StartupWMClass", "NoDisplay", "Exec")},
+                         {"Type": "Application", "Icon": "swarm-chat", "StartupWMClass": "Swarm-chat",
+                          "NoDisplay": "true", "Exec": '"/opt/my tools/swarm" start'})
+        self.assertTrue(keys.get("Name"))
+
+    def test_icons_are_the_default_clanker(self):
+        swarmlib.install_desktop(self.home, "/opt/swarm")
+        for px in (36, 72):
+            got = self.home / "icons" / "hicolor" / f"{px}x{px}" / "apps" / "swarm-chat.png"
+            self.assertEqual(got.read_bytes(), (HERE / "badges" / f"clanker-default-{px}.png").read_bytes(), px)
+
+    def test_second_install_writes_nothing(self):
+        self.assertEqual(swarmlib.install_desktop(self.home, "/opt/swarm"), 3)
+        stamps = {p: p.stat().st_mtime_ns for p in self.home.rglob("*") if p.is_file()}
+        self.assertEqual(swarmlib.install_desktop(self.home, "/opt/swarm"), 0)
+        self.assertEqual({p: p.stat().st_mtime_ns for p in self.home.rglob("*") if p.is_file()}, stamps)
+
+    def test_moved_install_rewrites_the_entry(self):
+        swarmlib.install_desktop(self.home, "/opt/swarm")
+        self.assertEqual(swarmlib.install_desktop(self.home, "/srv/swarm"), 1)
+        self.assertEqual(self.entry()["Exec"], '"/srv/swarm" start')
+
+    def test_data_home_follows_xdg(self):
+        with unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home)}):
+            self.assertEqual(swarmlib.data_home(), self.home)
+        with unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": ""}):
+            self.assertEqual(swarmlib.data_home(), Path.home() / ".local" / "share")
 
 
 class TestEmotesCli(unittest.TestCase):
@@ -1644,7 +1870,7 @@ def gui_env(root, display):
             path.parent.mkdir(parents=True, exist_ok=True)
             Image.new("RGBA", (36, 36), (120, 120, 120, 255)).save(path, "PNG")
     env = dict(os.environ, SWARM_ROOT=root, DISPLAY=display, KDE_DEBUG="1", SWARM_EMOTE_CACHE=str(cache),
-               SWARM_CONFIG=str(Path(root, "settings.json")))
+               SWARM_CONFIG=str(Path(root, "settings.json")), XDG_DATA_HOME=str(Path(root, "share")))
     env.pop("WAYLAND_DISPLAY", None)
     return env
 
@@ -1941,6 +2167,26 @@ class TestWindow(unittest.TestCase):
         self.assertEqual((len(vals), vals[:2], vals[2 + 72 * 72:4 + 72 * 72]), (len(want), [72, 72], [36, 36]))
         self.assertEqual(vals, want, "icon pixels differ from the clanker-default badge")
 
+    def test_start_installs_entry_for_the_window_class(self):
+        # a wayland dock matches the xwayland class to a desktop entry and takes its themed icon
+        self.start()
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        out = subprocess.run(["xprop", "-id", wid, "WM_CLASS"], capture_output=True, text=True,
+                             env=dict(os.environ, DISPLAY=self.x.display), timeout=10).stdout
+        window_class = out.split("=", 1)[1].split(",")[1].strip().strip('"')
+        entry = Path(self.env["XDG_DATA_HOME"], "applications", "swarm-chat.desktop").read_text()
+        self.assertIn(f"\nStartupWMClass={window_class}\n", entry)
+        self.assertTrue(Path(self.env["XDG_DATA_HOME"], "icons", "hicolor", "72x72", "apps", "swarm-chat.png").exists())
+
+    def test_start_survives_unwritable_data_home(self):
+        blocker = Path(self.root, "not-a-dir")
+        blocker.write_text("")
+        self.env["XDG_DATA_HOME"] = str(blocker)
+        r = run("start", "--room", "g", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, rf"\[icon\] failed home={re.escape(str(blocker))} error=\w+")
+        wait_for(lambda: window_ids(self.x.display, "swarm: g"), 15, "chat window")
+
     def test_badges_before_names(self):
         import emotes
         from PIL import Image
@@ -1958,7 +2204,7 @@ class TestWindow(unittest.TestCase):
         for who in ("boss", "manager", two, one, none):
             self.post(who, f"hello from {who}")
         wait_for(lambda: self.wlog().count("[emotes] loaded key=badge:") >= 3, 10, "badges loaded")
-        wait_for(lambda: "render failed key=badge:" + emotes.badges_for(one)[0] in self.wlog(), 10, "broken badge")
+        wait_for(lambda: "render failed key=badge:" + emotes.JOB_BADGES[one][0] in self.wlog(), 10, "broken badge")
         time.sleep(0.8)
         im = self.shot(str(Path(SHOT).with_name("swarm-badges.png")))
         side = round(18 * 16 / 11)
@@ -1970,10 +2216,48 @@ class TestWindow(unittest.TestCase):
         log = self.wlog()
         self.assertIn(f"[chat] shown {two}: hello", log)
         self.assertNotIn("Traceback", log)
-        self.assertIn(f"[chat] badge dropped badge={emotes.badges_for(one)[0]} instances=1", log)
+        self.assertIn(f"[chat] badge dropped badge={emotes.JOB_BADGES[one][0]} instances=1", log)
         for v in ("manager", "pixel", "scout", "default"):
             self.assertIn(f"[emotes] loaded key=badge:clanker-{v} frames=1 size={side}x{side}", log)
         self.assertNotIn("badge:clanker-boss", log)
+
+    def test_boss_line_wears_the_chosen_badges(self):
+        import emotes
+        from PIL import Image
+        cache = Path(self.env["SWARM_EMOTE_CACHE"])
+        colours = {"broadcaster": (1, 2, 250), "moderator": (3, 250, 4)}
+        for badge, colour in colours.items():
+            path = emotes.image_path(cache, emotes.badge_source(badge, 26))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGBA", (36, 36), colour + (255,)).save(path, "PNG")
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"boss_badge": "moderator", "boss_clanker": "boss"}))
+        self.start()
+        self.post("boss", "crown check")
+        wait_for(lambda: "loaded key=badge:clanker-boss" in self.wlog(), 10, "boss clanker loaded")
+        time.sleep(0.8)
+        im = self.shot(str(Path(SHOT).with_name("swarm-boss-badges.png")))
+        side = round(18 * 16 / 11)
+        n = sum(1 for p in im.get_flattened_data() if p == colours["moderator"])
+        self.assertTrue(0.8 * side * side < n < 1.2 * side * side, f"moderator pixels={n} want ~{side * side}")
+        self.assertNotIn(colours["broadcaster"], set(im.get_flattened_data()))
+        self.assertNotIn("key=badge:broadcaster", self.wlog())
+
+    def test_boss_line_wears_their_own_png_at_badge_size(self):
+        from PIL import Image
+        own, colour = Path(self.root, "me.png"), (240, 7, 130)
+        Image.new("RGBA", (200, 200), colour + (255,)).save(own)
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"boss_badge": "none", "boss_clanker": "boss",
+                                                              "boss_clanker_image": str(own)}))
+        self.start()
+        self.post("boss", "my own face")
+        wait_for(lambda: f"loaded key=badge:{own}" in self.wlog(), 10, "own badge loaded")
+        time.sleep(0.8)
+        im = self.shot(str(Path(SHOT).with_name("swarm-own-badge.png")))
+        side = round(18 * 16 / 11)
+        n = sum(1 for p in im.get_flattened_data() if p == colour)
+        self.assertTrue(0.8 * side * side < n < 1.2 * side * side, f"own badge pixels={n} want ~{side * side}")
+        self.assertLess(max(self.columns(im, lambda p: p == colour)), 140, "own badge should sit before the name")
+        self.assertNotIn("badge:clanker-boss", self.wlog())
 
     def test_badges_centred_on_rows_with_emotes(self):
         import emotes
@@ -2975,6 +3259,50 @@ class TestWindow(unittest.TestCase):
         time.sleep(1)
         self.assertNotIn("hover kind=mention name=nobody", self.wlog(), "nothing earlier means no frame")
         self.assertEqual(self.cursor(), "kind=none value=xterm", "no hand without a reply")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_click_name_inserts_mention(self):
+        self.start()
+        self.post("ada", "hello")
+        self.post("boss", "keep going")
+        self.post("cog", "on it @ada")
+        wait_for(lambda: "shown cog: on it @ada" in self.wlog(), 5, "three rows")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/names.png")
+        line = [l for l in self.wlog().splitlines() if "colour name=ada" in l][0]
+        bands, px = self.bands(im), im.load()
+        spot = lambda band, colour: [(x, y) for x in range(700) for y in range(band[0], band[1] + 1) if px[x, y] == colour]
+        colour = tuple(int(line.split("colour=#")[1][i:i + 2], 16) for i in (0, 2, 4))
+        ada, mention = spot(bands[0], colour), spot(bands[2], colour)
+        boss = spot(bands[1], (0xff, 0xd7, 0x5f))
+        centre = lambda hits: (sum(h[0] for h in hits) // len(hits), sum(h[1] for h in hits) // len(hits))
+        click = lambda hits: subprocess.run(["xdotool", "mousemove", "--sync", *map(str, centre(hits)), "click", "1"],
+                                            env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        self.move(*centre(ada))
+        wait_for(lambda: self.cursor() == "kind=name value=hand2", 5, "hand over a name")
+        self.focus()
+        self.type("hey")
+        click(ada)
+        wait_for(lambda: "[chat] click name=ada" in self.wlog(), 5, "click log")
+        self.type("go")
+        self.sent("hey @ada go", 2)
+        self.type("x ")
+        click(ada)
+        self.type("y")
+        self.sent("x @ada y", 3)
+        self.type("go")
+        self.keys("Home")
+        click(ada)
+        self.sent("@ada go", 4)
+        self.type("z")
+        click(boss)
+        click(mention)
+        x, y = centre(ada)
+        subprocess.run(["xdotool", "mousemove", "--sync", str(x + 200), str(y), "mousedown", "1", "mousemove",
+                        "--sync", str(x), str(y), "mouseup", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        time.sleep(0.3)
+        self.sent("z", 5)
+        self.assertEqual(self.wlog().count("[chat] click name="), 3, "own boss line and mentions do nothing")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_code_style_and_hover(self):

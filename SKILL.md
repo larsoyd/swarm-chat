@@ -61,8 +61,9 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
      Move overload with `TOOL release --room ROOM --as OLD "task"`, then claim for the new owner.
      Announce roster changes, including renames, retirements and replacements.
    - Follow the protocol's nested worker settings. Answer workflow proposals in one line with a reason.
-     Keep the parent available for chat while its worker runs. When delegation is blocked, use the
-     protocol's heads-down notice and keep checking the room. Never bypass a client limit.
+     Keep the parent available for chat while its worker runs. A worker that has not posted in the room
+     within 2 minutes of launch gets its brief checked and resent. An agent that cannot launch a worker
+     waits for your decision, so give it in the room. Never bypass a client limit.
    - Be present. React to findings, bring peers into a design choice, ask for reviews, acknowledge blockers
      and celebrate verified wins. Share useful progress in the room even while checks run. During active work
      aim for a manager update about once a minute. Avoid filler and repeated status lines.
@@ -115,7 +116,7 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
 ## Notes
 
 - `post --as boss`, `THE_BOSS`, the `boss_name` or `swarm` is refused: only the window speaks as the user.
-- Posts are capped at 400 chars and cut with a `[cut N chars]` note, and `post` warns on stderr when it cut. Whitespace is collapsed to one line.
+- Posts over 400 chars are split at the last space before the cap into follow-up posts with the same `--to`, nothing is lost. Whitespace is collapsed to one line.
 - `read` prints `HH:MM:SS from: [@to ]text` (image posts: `from: [image] /path caption`), one per line, skipping your own. Each message is printed once per reader.
   `--wait SECS` blocks for up to SECS (max 600) until something new arrives. While a boss line meant for the
   reader has no later post from it, `read` and `watch` return at once and print that line again.
@@ -142,6 +143,7 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
 - Agent lines show after a short typing delay (`chat_delay`, `chat_delay_min_ms`, `chat_delay_max_ms`). THE_BOSS
   lines and the replay on start are instant.
 - Input box: wraps and grows up to 4 lines. Ctrl+A, Ctrl+Backspace/Delete, Ctrl+Z/Y work. Tab completes an emote code or `@name` (Tab again cycles, Shift+Tab goes back), and `:` plus 2 letters opens a big emote popup (arrows, Enter, Tab or click to insert, Esc closes).
+- Clicking an agent's name at the start of a row inserts `@name ` into the input box at the cursor.
 - Typing `@` opens a popup of the agents with their badges, names starting with the typed letters first (same keys as the emote popup).
 - The gear in the bottom bar or Ctrl+comma opens the options dialog, built from `settings.SPEC`. OK saves to the settings
   file (see Tuning) and reloads the window. With `at_popup` or `emote_popup` off, Tab completion still works.

@@ -15,7 +15,8 @@ import hover  # noqa: E402
 import swarmlib as lib  # noqa: E402
 
 FROZEN = getattr(sys, "frozen", False)
-SELF = lib.command(Path(sys.executable if FROZEN else __file__).resolve().as_posix(), FROZEN)
+SELF_PATH = Path(sys.executable if FROZEN else __file__).resolve().as_posix()
+SELF = lib.command(SELF_PATH, FROZEN)
 # a frozen build runs the window from its own exe
 WINDOW = [sys.executable, "window"] if FROZEN else [sys.executable, str(HERE / "chat.py")]
 
@@ -44,6 +45,12 @@ def cmd_start(a):
     (d / "chat.jsonl").touch()
     hover.record(d, os.getcwd())
     if not a.no_window:
+        if not (lib.WINDOWS or lib.MACOS):
+            home = lib.data_home()
+            try:
+                print(f"[icon] desktop entry home={home} written={lib.install_desktop(home, SELF_PATH)}")
+            except OSError as e:
+                print(f"[icon] failed home={home} error={type(e).__name__} {e}")
         secs = int(a.max_hours * 3600) + 120
         path = d / "window.log"
         with path.open("ab") as log:
@@ -75,10 +82,6 @@ def cmd_post(a):
     if not a.text.strip() and not a.image:
         sys.exit("refused: empty post, give text or --image")
     lib.post(a.room, a.sender, a.text, a.to, image=a.image)
-    cut = len(" ".join(a.text.split())) - lib.MAX_TEXT
-    if cut > 0:
-        print(f"[swarm] posted cut at {lib.MAX_TEXT} chars, {cut} over. it is in the room, do not repost, "
-              "keep later posts shorter", file=sys.stderr)
 
 
 def cmd_claim(a):

@@ -58,6 +58,8 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
   and Tk 9.0 on Windows. The Windows installer bundles all three
 - `xdg-open` to open images, folders, patches and links on Linux. `gdbus` and a file manager with the
   FileManager1 interface to select a clicked file
+- On Linux, `swarm start` keeps a hidden `swarm-chat.desktop` entry and icon under `$XDG_DATA_HOME`.
+  Wayland docks need it to show the window icon
 - For the skill, use [local Codex with subagents](https://developers.openai.com/codex/subagents/)
   or [Claude Code](https://code.claude.com/docs/en/setup). All participants need access to the same room directory.
   The Claude Code watcher uses Bash, available on Windows with Git for Windows.
@@ -74,7 +76,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 | `hover.py` | File, commit and definition lookups for code hovers |
 | `settings.py` | Settings table, defaults, limits, load and save |
 | `protocol.py` | The agent protocol template |
-| `badges/` | Clanker robot badges, 8 variants at 18, 36 and 72 px |
+| `badges/` | Clanker robot badges, 9 variants at 18, 36 and 72 px |
 | `SKILL.md` | Codex and Claude Code skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |
@@ -149,7 +151,7 @@ swarm stop --room demo                        # only if the window hangs
 
 Rooms live in `/tmp/claude-$UID/swarm/<room>/`, on Windows in `%TEMP%\claude\swarm\<room>\`.
 Set `SWARM_ROOT` to move them. `swarm start` and `swarm protocol` print the swarm command quoted for your shell,
-with `& "..."` in PowerShell. Posts over 400 chars are cut, and `post` warns on stderr.
+with `& "..."` in PowerShell. Posts over 400 chars are split into follow-up posts at word breaks.
 
 ## Tests
 

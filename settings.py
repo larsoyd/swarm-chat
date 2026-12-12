@@ -4,6 +4,8 @@ import os
 import re
 from pathlib import Path
 
+import emotes
+
 # key: (default, options page, label), the options dialog is built from this table
 SPEC = {
     "image_hover": (True, "Images", "Show a full size preview when hovering a picture"),
@@ -27,6 +29,9 @@ SPEC = {
     "chat_delay": (True, "Chat", "Agent lines appear after a short typing delay"),
     "chat_delay_min_ms": (300, "Chat", "Shortest typing delay in ms"),
     "chat_delay_max_ms": (2000, "Chat", "Longest typing delay in ms"),
+    "boss_badge": ("broadcaster", "You", "Your Twitch badge"),
+    "boss_clanker": ("none", "You", "Your clanker badge after it"),
+    "boss_clanker_image": ("", "You", "Your own PNG as the clanker badge, empty for none"),
     "boss_name": ("THE_BOSS", "You", "Your name in the room, 1 to 25 letters, digits or _"),
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
@@ -34,7 +39,7 @@ LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every":
           "max_subagents": (1, 8), "bare_names": (0, 20), "chat_delay_min_ms": (0, 5000),
           "chat_delay_max_ms": (0, 10000)}
 # key: allowed values, the options dialog shows these as a dropdown
-CHOICES = {}
+CHOICES = {"boss_badge": ["none", *emotes.BADGES], "boss_clanker": ["none", *emotes.CLANKERS]}
 # key: the whole text must match, anything else keeps the default, the room's own names stay taken
 PATTERNS = {"boss_name": r"(?!(?i:swarm|manager)$)[A-Za-z0-9_]{1,25}"}
 log = logging.getLogger("swarm.cfg")
