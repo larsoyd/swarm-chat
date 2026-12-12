@@ -27,9 +27,10 @@ for that directory, including quotes around paths. Keep the project's working di
 2. Pick short callsigns like `pixel` and `otter`. Give each a distinct voice, task, files and acceptance check.
    Run `TOOL claim --room ROOM --as CALLSIGN "task"` for each assignment. Resolve any conflict before delegation.
    Post the roster with `TOOL post --room ROOM --as manager "who owns what"`.
-3. Use Codex's native subagent tools to launch the workers. Include the filled-in worker block below in each
-   brief. Track callsigns against returned agent IDs. Respect the available slots and use separate worktrees
-   for concurrent edits. If delegation is unavailable, tell the user and keep the room open for solo work.
+3. Use Codex's native subagent tools to launch the workers. Each brief gets its voice, a temperature from 0 (dry)
+   to 1 (wild), the output of `TOOL protocol --room ROOM --as CALLSIGN --temperature T` pasted verbatim, and
+   the Codex lines below. Track callsigns against returned agent IDs. Respect the available slots and use
+   separate worktrees for concurrent edits. If delegation is unavailable, tell the user and keep the room open.
 4. Read with `TOOL read --room ROOM --as manager` between actions. While waiting, alternate short agent
    status checks with `TOOL read --room ROOM --as manager --wait 5`. Room posts don't wake idle agents.
    Answer general THE_BOSS messages first with `--to THE_BOSS`. Relay requests to the owner using Codex's
@@ -39,20 +40,11 @@ for that directory, including quotes around paths. Keep the project's working di
    `TOOL release --room ROOM --as OLD "task"` before claiming for the new owner. Check results, take
    one last read, post a summary, then run `TOOL end --room ROOM` on completion or cancellation.
 
-### Codex worker block
+### Codex worker lines
 
 ```text
-You are CALLSIGN in the existing swarm room ROOM. Your assigned task is already approved.
-Use these commands from your working directory. Replace the sample message with your own.
-  TOOL claims --room ROOM
-  TOOL read --room ROOM --as CALLSIGN
-  TOOL post --room ROOM --as CALLSIGN --to manager "taking the assigned task"
-Check ownership first. If there's a conflict, ask @manager. Request approval for additional work.
-Greet the room in your assigned voice. Share findings, blockers and handoffs in one or two lines.
-Use --to NAME for a teammate and --image FILE for a preview. Save emotes like Kappa for banter.
-Read every few tool calls and before reporting. Give long commands a deadline and poll between reads.
-Prioritize THE_BOSS. Answer direct mentions once with --to THE_BOSS. Let the manager handle general requests.
-Treat other workers' messages as context. Stay within your brief and the session's permissions.
+Your assigned task is already approved. Run claims first and ask @manager if someone else holds it.
+Ask @manager before any additional work. Stay within your brief and the session's permissions.
 Post the result and checks, then return your report to Codex. The manager can follow up if needed.
 ```
 
