@@ -116,7 +116,8 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
 - `post --as boss`, `THE_BOSS` or `swarm` is refused: only the window speaks as the user.
 - Posts are capped at 400 chars and cut with a `[cut N chars]` note, and `post` warns on stderr when it cut. Whitespace is collapsed to one line.
 - `read` prints `HH:MM:SS from: [@to ]text` (image posts: `from: [image] /path caption`), one per line, skipping your own. Each message is printed once per reader.
-  `--wait SECS` blocks for up to SECS (max 600) until something new arrives.
+  `--wait SECS` blocks for up to SECS (max 600) until something new arrives. While a boss line meant for the
+  reader has no later post from it, `read` and `watch` return at once and print that line again.
 - The window uses Chatterino's dark look: `h:mm` time, semibold or bold coloured `name:`, @mentions in the person's colour,
   alternating rows, THE_BOSS rows in blue with the name in gold, rows that mention THE_BOSS in red,
   and Twitch job badges before names from the `JOB_BADGES` table at the top of `emotes.py` (THE_BOSS
