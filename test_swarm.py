@@ -1704,6 +1704,14 @@ class TestWindow(unittest.TestCase):
         self.assertTrue(self.columns(im, lambda p: p == blue), "badge gone after the reload")
         self.assertNotIn("Traceback", self.wlog())
 
+    def test_reload_frees_the_old_chat(self):
+        self.start()
+        wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
+        for n in (2, 3):
+            self.reload_by_f5(n)
+            wait_for(lambda: self.wlog().count("[chat] reload freed=") == n - 1, 5, "freed line")
+        self.assertEqual(re.findall(r"\[chat\] reload freed=(\w+)", self.wlog()), ["yes", "yes"])
+
     def test_reload_keeps_the_max_hours_deadline(self):
         t0 = time.monotonic()
         self.start("--max-hours", "0.0025")

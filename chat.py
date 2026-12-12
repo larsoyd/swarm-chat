@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
@@ -96,6 +97,12 @@ def draw_gear(canvas, px, colour):
 
 def log(msg):
     print(f"[chat] {msg}", file=sys.stderr, flush=True)
+
+
+def freed(ref):
+    # the old chat's photos and fonts go now, not at some later collection
+    gc.collect()
+    log(f"reload freed={'no' if ref() else 'yes'}")
 
 
 class Emotes:
@@ -812,8 +819,8 @@ class Chat:
             fresh = importlib.reload(sys.modules["chat"]) if "chat" in sys.modules else importlib.import_module("chat")
             self.teardown()
             fresh.Chat(a, self.tk, self.size, self.deadline)
-            # the old chat's photos and fonts go once this frame lets go of it, not at some later collection
-            self.tk.after_idle(gc.collect)
+            # collected once this frame lets go of the old chat
+            self.tk.after_idle(freed, weakref.ref(self))
         except Exception as e:
             log(f"reload fallback=execv file={why} err={type(e).__name__}: {e}")
             self.restart(why)
