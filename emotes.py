@@ -261,7 +261,7 @@ MODS = "[\uFE0F\U0001F3FB-\U0001F3FF\U000E0020-\U000E007F]*"
 ONE = (f"(?:[\U0001F1E6-\U0001F1FF]{{2}}|[0-9#*]\uFE0F?\u20E3|(?:[{PRESENT}]|[\u00A9\u00AE\u2000-\u3300](?=\uFE0F))"
        f"{MODS})")
 EMOJI = re.compile(f"{ONE}(?:\u200D[\u2000-\u3300\U0001F000-\U0001FAFF]{MODS})*")
-TWEMOJI = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/{}.png"
+TWEMOJI = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@v17.0.3/assets/72x72/{}.png"
 FONTS = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
          "C:/Windows/Fonts/seguiemj.ttf"]
 

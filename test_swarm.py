@@ -520,7 +520,7 @@ class TestEmotes(unittest.TestCase):
 
     def test_twemoji_url(self):
         url = self.em.twemoji_url
-        base = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/"
+        base = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@v17.0.3/assets/72x72/"
         self.assertEqual(url("\U0001F600"), base + "1f600.png")
         self.assertEqual(url("\u2764\uFE0F"), base + "2764.png")
         self.assertEqual(url("1\uFE0F\u20E3"), base + "31-20e3.png")

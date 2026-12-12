@@ -175,3 +175,6 @@ MIT. See [LICENSE](LICENSE).
 
 The look is modelled on [Chatterino](https://github.com/Chatterino/chatterino2) (MIT). No Chatterino code is
 included. Emote data comes from BetterTTV, FrankerFaceZ, 7TV and Twitch. The THE_BOSS GIF is hosted on Tenor.
+
+Emoji fallback images are [Twemoji](https://github.com/jdecked/twemoji) by Twitter and contributors, licensed
+[CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
