@@ -1426,7 +1426,8 @@ def sources():
     out = {}
     if getattr(sys, "frozen", False):
         return out
-    for name in ("swarmlib.py", "emotes.py", "settings.py", "hover.py", "chat.py"):
+    # each module after the ones it imports, so import time code sees the new versions
+    for name in ("emotes.py", "settings.py", "swarmlib.py", "hover.py", "chat.py"):
         try:
             out[here / name] = (here / name).stat().st_mtime_ns
         except OSError:
