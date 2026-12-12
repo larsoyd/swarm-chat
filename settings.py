@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -19,6 +20,9 @@ SPEC = {
     "social": (True, "Agents", "Agents share work, ask for feedback and post images"),
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
+LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every": (1, 20), "temperature": (0.0, 1.0),
+          "max_subagents": (1, 8)}
+log = logging.getLogger("swarm.cfg")
 
 
 def path():
@@ -29,14 +33,28 @@ def path():
 
 
 def load(file=None):
+    file = Path(file or path())
     try:
-        saved = json.loads(Path(file or path()).read_text())
-    except (OSError, ValueError):
+        saved = json.loads(file.read_text())
+    except FileNotFoundError:
+        saved = {}
+    except (OSError, ValueError) as e:
+        log.warning(f"[cfg] unreadable path={file} err={type(e).__name__}: {e}, using defaults")
         saved = {}
     if not isinstance(saved, dict):
         saved = {}
-    # a value of the wrong type keeps the default, bools are not ints here
-    return {k: saved[k] if type(saved.get(k)) is type(v) else v for k, v in DEFAULTS.items()}
+    return {k: valid(k, saved.get(k)) for k in DEFAULTS}
+
+
+def valid(key, value):
+    # a value of the wrong type keeps the default, bools are not ints here but ints are floats
+    kind = type(DEFAULTS[key])
+    if kind is float and type(value) is int:
+        value = float(value)
+    if type(value) is not kind:
+        return DEFAULTS[key]
+    lo, hi = LIMITS.get(key, (value, value))
+    return min(max(value, lo), hi) if kind is not bool else value
 
 
 def save(file, values):
@@ -60,6 +78,6 @@ def coerce(key, raw):
     if kind is bool:
         return bool(raw)
     try:
-        return kind(raw.strip() if kind is not str else raw)
+        return valid(key, kind(raw.strip() if kind is not str else raw))
     except ValueError:
         return None

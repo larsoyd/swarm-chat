@@ -592,11 +592,30 @@ class TestSettings(unittest.TestCase):
         self.assertNotIn("bogus", got)
         self.assertEqual((got["image_hover"], got["image_hover_max"]), (True, 640))
 
+    def test_bool_is_not_an_int_but_an_int_is_a_float(self):
+        import settings
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"image_hover_max": True, "temperature": 1}))
+        got = settings.load(self.path)
+        self.assertEqual((got["image_hover_max"], got["temperature"]), (800, 1.0))
+        self.assertIs(type(got["temperature"]), float)
+
+    def test_numbers_are_clamped_to_their_limits(self):
+        import settings
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"emote_every": 0, "temperature": 3.5, "image_hover_max": 5}))
+        got = settings.load(self.path)
+        self.assertEqual((got["emote_every"], got["temperature"], got["image_hover_max"]), (1, 1.0, 64))
+        self.assertEqual(settings.coerce("banter_every", "-4"), 1)
+
     def test_broken_file_gives_defaults(self):
         import settings
         self.path.parent.mkdir(parents=True)
         self.path.write_text("{nope")
-        self.assertEqual(settings.load(self.path), settings.DEFAULTS)
+        with self.assertLogs("swarm.cfg") as logs:
+            self.assertEqual(settings.load(self.path), settings.DEFAULTS)
+        self.assertIn(str(self.path), logs.output[0])
+        self.assertIn("JSONDecodeError", logs.output[0])
 
     def test_path_follows_env(self):
         import settings

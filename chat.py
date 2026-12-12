@@ -487,7 +487,8 @@ class Chat:
         for seq, step in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0)):
             root.bind_all(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
         self.retitle()
-        log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)} config={settings.path()}")
+        log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)} "
+            f"config={settings.path()}")
         log(f"project dir={self.project}")
         root.after(int(a.max_hours * 3600 * 1000), root.destroy)
         root.after(0, self.tick)
