@@ -656,6 +656,44 @@ class TestClock(unittest.TestCase):
                          ["12:07 ", "9:30 ", "12:00 ", "1:05 ", "11:59 "])
 
 
+class Low:
+    # an rng that always picks the low end, so delays are exact
+    def uniform(self, a, _b):
+        return a
+
+
+class TestDelay(unittest.TestCase):
+    def setUp(self):
+        import chat
+        self.schedule = chat.schedule
+
+    def test_delay_grows_with_length_inside_bounds(self):
+        times = [self.schedule([(0, n, False)], Low(), 0.3, 2.0)[0] for n in (0, 200, 400, 5000)]
+        self.assertEqual([round(t, 3) for t in times], [0.3, 0.725, 1.15, 2.0])
+
+    def test_burst_is_staggered_in_order_within_bounds(self):
+        import random
+        for seed in range(50):
+            lines = [(0, 40, False), (0.01, 300, False), (0.02, 5, False), (0.03, 120, False)]
+            got = self.schedule(lines, random.Random(seed), 0.3, 2.0)
+            self.assertEqual(got, sorted(got), f"seed {seed} keeps order")
+            for (at, _, _), t in zip(lines, got):
+                self.assertTrue(at + 0.3 <= t <= at + 2.0, f"seed {seed} delay {t - at:.3f}")
+        got = self.schedule([(0, 0, False)] * 3, Low(), 0.3, 2.0)
+        self.assertEqual([round(t, 3) for t in got], [0.3, 0.45, 0.6], "a burst never lands at once")
+        got = self.schedule([(0, 400, False)] * 8, Low(), 0.3, 2.0)
+        self.assertEqual([round(t, 3) for t in got], [1.15, 1.3, 1.45, 1.6, 1.75, 1.9, 2.0, 2.0],
+                         "a long burst stops at the cap")
+
+    def test_instant_lines_show_now_and_pull_earlier_ones(self):
+        got = self.schedule([(0, 100, False), (0.1, 50, True), (0.2, 0, False)], Low(), 0.3, 2.0)
+        self.assertEqual([round(t, 3) for t in got], [0.1, 0.1, 0.5])
+
+    def test_later_lines_wait_for_the_last_shown(self):
+        got = self.schedule([(1.0, 0, False)], Low(), 0.3, 2.0, last=1.2)
+        self.assertEqual([round(t, 3) for t in got], [1.35])
+
+
 class TestWaitReady(unittest.TestCase):
     def test_ready_line_split_across_writes_still_counts(self):
         import importlib.machinery
@@ -1208,7 +1246,11 @@ class TestWindow(unittest.TestCase):
         self.x.__exit__()
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def start(self, *extra, cwd=None):
+    def start(self, *extra, cwd=None, instant=True):
+        # most tests want lines on screen at once, the typing delay has its own tests
+        cfg = Path(self.env["SWARM_CONFIG"])
+        if instant:
+            cfg.write_text(json.dumps({"chat_delay": False, **(json.loads(cfg.read_text()) if cfg.exists() else {})}))
         r = run("start", "--room", "g", *extra, env=self.env, cwd=cwd)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.pgid = json.loads(Path(self.root, "g", "window.json").read_text())["pgid"]
@@ -1784,7 +1826,7 @@ class TestWindow(unittest.TestCase):
 
     def test_options_dialog(self):
         self.qx_fixture(0)
-        self.start()
+        self.start(instant=False)
         self.post("ada", "hello")
         wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
         pid = chat_pid(self.pgid)
@@ -2251,6 +2293,74 @@ class TestWindow(unittest.TestCase):
             self.assertNotIn("Traceback", self.wlog())
             run("stop", "--room", "g", env=self.env)
             wait_for(lambda: not pgid_alive(self.pgid), 10, "window exit")
+
+    def shown_times(self, names, secs):
+        # when each sender's line first shows, polled from the log
+        seen, end = {}, time.monotonic() + secs
+        while len(seen) < len(names) and time.monotonic() < end:
+            log = self.wlog()
+            for n in names:
+                if n not in seen and f"[chat] shown {n}:" in log:
+                    seen[n] = (time.monotonic(), log.index(f"[chat] shown {n}:"))
+            time.sleep(0.02)
+        return seen
+
+    def test_agent_lines_trickle_in_order(self):
+        self.env["SWARM_DELAY_SEED"] = "7"
+        Path(self.root, "g").mkdir()
+        Path(self.root, "g", "chat.jsonl").write_text("")
+        swarmlib.post("g", "old", "from before the window")
+        self.start(instant=False)
+        wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
+        log = self.wlog()
+        self.assertIn("shown old:", log.split("[chat] ready")[0], "history replays at once")
+        self.assertNotIn("[chat] delay", log)
+        sent = time.monotonic()
+        for who, text in (("ada", "first"), ("bix", "second, a bit longer than the first one"), ("cog", "third")):
+            self.post(who, text)
+        seen = self.shown_times(["ada", "bix", "cog"], 10)
+        self.assertEqual(sorted(seen, key=lambda n: seen[n][1]), ["ada", "bix", "cog"], f"in order {seen}")
+        waits = [seen[n][0] - sent for n in ("ada", "bix", "cog")]
+        self.assertTrue(all(0.3 <= w <= 2.0 + 0.5 for w in waits), f"delays inside the bounds {waits}")
+        self.assertLess(waits[0], waits[1], "a burst is staggered")
+        delays = [int(l.split("ms=")[1].split()[0]) for l in self.wlog().splitlines() if "[chat] delay " in l]
+        self.assertTrue(len(delays) == 3 and all(300 <= d <= 2000 for d in delays), delays)
+        sent = time.monotonic()
+        self.post("boss", "now please")
+        seen = self.shown_times(["THE_BOSS"], 5)
+        self.assertLess(seen["THE_BOSS"][0] - sent, 0.3 + 0.3, "the boss shows at the next poll")
+        self.assertEqual(self.wlog().count("[chat] delay "), 3, "the boss line never waits")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_mention_hover_fits_a_narrow_window(self):
+        self.start()
+        wid = window_ids(self.x.display, "swarm: g")[0]
+        subprocess.run(["xdotool", "windowsize", "--sync", wid, "600", "500"], env=dict(os.environ, DISPLAY=self.x.display),
+                       timeout=10)
+        self.post("boss", "ship the parser first and then " + "make it fast and keep it small " * 4)
+        self.post("ada", "on it @THE_BOSS")
+        wait_for(lambda: "shown ada: on it @THE_BOSS" in self.wlog(), 5, "mention row")
+        time.sleep(0.5)
+        im = self.shot(f"{self.root}/narrow.png")
+        px, bands = im.load(), self.bands(im)
+        gold = [(x, y) for x in range(150, 600) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
+        self.move(sum(g[0] for g in gold) // len(gold), sum(g[1] for g in gold) // len(gold))
+        wait_for(lambda: "[chat] hover kind=mention" in self.wlog(), 5, "mention hover")
+        time.sleep(0.3)
+        self.shot(str(Path(SHOT).with_name("swarm-hover-mention-narrow.png")))
+        box = [l for l in self.wlog().splitlines() if "[chat] hover kind=mention" in l][-1].split(" box=")[1]
+        self.assertLessEqual(int(box.split("x")[0]), 600 - 2 * 8, f"no wider than the chat text {box}")
+
+    def test_chat_delay_off_shows_at_once(self):
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"chat_delay": False}))
+        self.start(instant=False)
+        wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
+        sent = time.monotonic()
+        for who in ("ada", "bix", "cog"):
+            self.post(who, "right away")
+        seen = self.shown_times(["ada", "bix", "cog"], 5)
+        self.assertTrue(all(seen[n][0] - sent < 0.6 for n in seen) and len(seen) == 3, f"at once {seen}")
+        self.assertNotIn("[chat] delay", self.wlog())
 
     def titles(self):
         out = []
