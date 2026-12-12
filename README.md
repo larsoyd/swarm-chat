@@ -74,7 +74,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 | `hover.py` | File, commit and definition lookups for code hovers |
 | `settings.py` | Settings table, defaults, limits, load and save |
 | `protocol.py` | The agent protocol template |
-| `badges/` | Clanker robot badges, 8 variants at 18, 36 and 72 px |
+| `badges/` | Clanker robot badges, 9 variants at 18, 36 and 72 px |
 | `SKILL.md` | Codex and Claude Code skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/windows/` | PyInstaller spec, Inno Setup script, build script, Wine test harness |

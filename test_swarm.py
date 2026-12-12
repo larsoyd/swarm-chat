@@ -1113,7 +1113,8 @@ settings.SPEC["zz_size"] = ("small", "Zebra", "A size")
 settings.DEFAULTS["zz_size"] = "small"
 settings.CHOICES["zz_size"] = ("small", "large", "huge")
 root = tk.Tk()
-dialog = chat.Options(types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load()))
+dialog = chat.Options(types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(),
+                                           emotes=types.SimpleNamespace(badge=lambda name: None)))
 row = [w for w in dialog.frames["Zebra"].winfo_children() if isinstance(w, tk.Frame)][-1]
 box = [w for w in row.winfo_children() if w.winfo_class() == "Menubutton"][0]
 menu = root.nametowidget(box["menu"])
@@ -1139,6 +1140,53 @@ class TestChoiceDialog(unittest.TestCase):
         self.assertEqual(got["picks"], ["small", "large", "huge"])
         self.assertEqual((got["text"], got["saved"]), ("large", "large"))
         self.assertEqual((got["bg"], got["menu_bg"], got["relief"]), (chat.INPUT, chat.INPUT, "flat"))
+
+
+BADGE_DIALOG = """\
+import json, tkinter as tk, types
+import chat, settings
+root = tk.Tk()
+made = {}
+def badge(name):
+    # a failed badge comes back as None, like the real cache
+    if name == "glitchcon":
+        return None
+    made[name] = made.get(name) or tk.PhotoImage(width=4, height=4)
+    return made[name]
+fake = types.SimpleNamespace(tk=root, pin=tk.BooleanVar(), cfg=settings.load(), emotes=types.SimpleNamespace(badge=badge))
+dialog = chat.Options(fake)
+out = {}
+for key in ("boss_badge", "boss_clanker"):
+    row = [w for w in dialog.frames["You"].winfo_children() if isinstance(w, tk.Frame)][list(settings.pages()["You"]).index(key)]
+    box = [w for w in row.winfo_children() if w.winfo_class() == "Menubutton"][0]
+    menu = root.nametowidget(box["menu"])
+    names = {str(p): n for n, p in made.items()}
+    entries = {menu.entrycget(i, "label"): names.get(str(menu.entrycget(i, "image"))) for i in range(menu.index("end") + 1)}
+    before = names.get(str(box.cget("image")))
+    menu.invoke(list(entries).index(settings.CHOICES[key][2]))
+    out[key] = {"entries": entries, "before": before, "after": names.get(str(box.cget("image")))}
+print(json.dumps(out))
+"""
+
+
+class TestBadgeChoiceDialog(unittest.TestCase):
+    def test_badge_choices_show_their_badge(self):
+        import emotes
+        import settings
+        root = tempfile.mkdtemp(prefix="swarm-badge-choice-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        with Xvfb() as x:
+            r = subprocess.run([sys.executable, "-c", BADGE_DIALOG], capture_output=True, text=True, timeout=30,
+                               cwd=HERE, env=gui_env(root, x.display))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout.splitlines()[-1])
+        jobs = {b: None if b in ("none", "glitchcon") else b for b in settings.CHOICES["boss_badge"]}
+        bots = {v: None if v == "none" else f"clanker-{v}" for v in settings.CHOICES["boss_clanker"]}
+        self.assertEqual(got["boss_badge"]["entries"], jobs)
+        self.assertEqual(got["boss_clanker"]["entries"], bots)
+        self.assertEqual([got[k]["before"] for k in ("boss_badge", "boss_clanker")], ["broadcaster", None])
+        self.assertEqual([got[k]["after"] for k in ("boss_badge", "boss_clanker")],
+                         [list(emotes.BADGES)[1], "clanker-" + emotes.CLANKERS[1]])
 
 
 # keep short hashes reproducible so they contain both letters and digits
@@ -1454,12 +1502,77 @@ class TestBadges(unittest.TestCase):
 
     def test_clanker_after_job_badge(self):
         import emotes
+        import settings
         want = {"boss": ["broadcaster"], "manager": ["moderator", "clanker-manager"],
                 "pixel": ["artist", "clanker-pixel"], "ferris": ["turbo", "clanker-ferris"],
                 "scout": ["partner", "clanker-scout"], "otter": ["turbo", "clanker-otter"],
                 "nobody": ["clanker-default"], "rivet": ["clanker-rivet"], "bolt": ["clanker-bolt"],
                 "Pixel": ["clanker-default"]}
-        self.assertEqual({n: emotes.badges_for(n) for n in want}, want)
+        self.assertEqual({n: emotes.badges_for(n, settings.DEFAULTS) for n in want}, want)
+
+    def test_boss_badge_choices(self):
+        import emotes
+        import settings
+        self.assertEqual(settings.CHOICES["boss_badge"], ["none", *emotes.BADGES])
+        self.assertEqual(settings.CHOICES["boss_clanker"], ["none", *emotes.CLANKERS])
+        self.assertIn("boss", emotes.CLANKERS)
+        self.assertEqual({k: settings.DEFAULTS[k] for k in ("boss_badge", "boss_clanker", "boss_clanker_image")},
+                         {"boss_badge": "broadcaster", "boss_clanker": "none", "boss_clanker_image": ""})
+        self.assertEqual({settings.SPEC[k][1] for k in ("boss_badge", "boss_clanker", "boss_clanker_image")}, {"You"})
+
+    def test_boss_badges_follow_settings(self):
+        import emotes
+        import settings
+        cases = {("broadcaster", "none"): ["broadcaster"], ("moderator", "boss"): ["moderator", "clanker-boss"],
+                 ("none", "pixel"): ["clanker-pixel"], ("vip", "none"): ["vip"], ("none", "none"): []}
+        for (job, bot), want in cases.items():
+            cfg = dict(settings.DEFAULTS, boss_badge=job, boss_clanker=bot)
+            self.assertEqual(emotes.badges_for("boss", cfg), want, (job, bot))
+
+    def test_boss_settings_leave_agents_alone(self):
+        import emotes
+        import settings
+        own = self.own_png()
+        cfg = dict(settings.DEFAULTS, boss_badge="none", boss_clanker="boss", boss_clanker_image=str(own))
+        self.assertEqual([emotes.badges_for(n, cfg) for n in ("pixel", "nobody", "rivet")],
+                         [["artist", "clanker-pixel"], ["clanker-default"], ["clanker-rivet"]])
+
+    def own_png(self, data=None):
+        from PIL import Image
+        d = tempfile.mkdtemp(prefix="swarm-own-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        path = Path(d, "me.png")
+        if data is None:
+            Image.new("RGBA", (40, 40), (200, 10, 90, 255)).save(path)
+        else:
+            path.write_bytes(data)
+        return path
+
+    def test_own_clanker_image_replaces_the_variant(self):
+        import emotes
+        import settings
+        own = self.own_png()
+        for bot in ("none", "pixel"):
+            cfg = dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(own))
+            self.assertEqual(emotes.badges_for("boss", cfg), ["broadcaster", str(own)])
+        self.assertEqual([emotes.badge_source(str(own), px) for px in (18, 72)], [str(own)] * 2)
+
+    def test_missing_or_broken_own_image_falls_back_to_the_variant(self):
+        import contextlib
+        import io
+        import emotes
+        import settings
+        broken = self.own_png(b"not a png")
+        missing = broken.with_name("gone.png")
+        for path in (missing, broken):
+            err = io.StringIO()
+            for bot, want in (("boss", ["broadcaster", "clanker-boss"]), ("none", ["broadcaster"])):
+                with contextlib.redirect_stderr(err):
+                    got = emotes.badges_for("boss", dict(settings.DEFAULTS, boss_clanker=bot, boss_clanker_image=str(path)))
+                self.assertEqual(got, want, (path.name, bot))
+            # one line per file, not one per chat line
+            lines = re.findall(rf"\[badge\] own image unreadable path={re.escape(str(path))} err=\w+", err.getvalue())
+            self.assertEqual(len(lines), 1, err.getvalue())
 
     def test_badge_source_by_size(self):
         import emotes
@@ -1848,7 +1961,7 @@ class TestWindow(unittest.TestCase):
         for who in ("boss", "manager", two, one, none):
             self.post(who, f"hello from {who}")
         wait_for(lambda: self.wlog().count("[emotes] loaded key=badge:") >= 3, 10, "badges loaded")
-        wait_for(lambda: "render failed key=badge:" + emotes.badges_for(one)[0] in self.wlog(), 10, "broken badge")
+        wait_for(lambda: "render failed key=badge:" + emotes.JOB_BADGES[one][0] in self.wlog(), 10, "broken badge")
         time.sleep(0.8)
         im = self.shot(str(Path(SHOT).with_name("swarm-badges.png")))
         side = round(18 * 16 / 11)
@@ -1860,10 +1973,31 @@ class TestWindow(unittest.TestCase):
         log = self.wlog()
         self.assertIn(f"[chat] shown {two}: hello", log)
         self.assertNotIn("Traceback", log)
-        self.assertIn(f"[chat] badge dropped badge={emotes.badges_for(one)[0]} instances=1", log)
+        self.assertIn(f"[chat] badge dropped badge={emotes.JOB_BADGES[one][0]} instances=1", log)
         for v in ("manager", "pixel", "scout", "default"):
             self.assertIn(f"[emotes] loaded key=badge:clanker-{v} frames=1 size={side}x{side}", log)
         self.assertNotIn("badge:clanker-boss", log)
+
+    def test_boss_line_wears_the_chosen_badges(self):
+        import emotes
+        from PIL import Image
+        cache = Path(self.env["SWARM_EMOTE_CACHE"])
+        colours = {"broadcaster": (1, 2, 250), "moderator": (3, 250, 4)}
+        for badge, colour in colours.items():
+            path = emotes.image_path(cache, emotes.badge_source(badge, 26))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGBA", (36, 36), colour + (255,)).save(path, "PNG")
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"boss_badge": "moderator", "boss_clanker": "boss"}))
+        self.start()
+        self.post("boss", "crown check")
+        wait_for(lambda: "loaded key=badge:clanker-boss" in self.wlog(), 10, "boss clanker loaded")
+        time.sleep(0.8)
+        im = self.shot(str(Path(SHOT).with_name("swarm-boss-badges.png")))
+        side = round(18 * 16 / 11)
+        n = sum(1 for p in im.get_flattened_data() if p == colours["moderator"])
+        self.assertTrue(0.8 * side * side < n < 1.2 * side * side, f"moderator pixels={n} want ~{side * side}")
+        self.assertNotIn(colours["broadcaster"], set(im.get_flattened_data()))
+        self.assertNotIn("key=badge:broadcaster", self.wlog())
 
     def test_badges_centred_on_rows_with_emotes(self):
         import emotes

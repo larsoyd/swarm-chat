@@ -87,6 +87,10 @@ def icons():
         return [ImageTk.PhotoImage(im.convert("RGBA").resize((px, px), Image.LANCZOS)) for px in (32, 16)]
 
 
+# options whose values are badges, mapped to the badge each value wears
+BADGE_CHOICES = {"boss_badge": "{}", "boss_clanker": "clanker-{}"}
+
+
 def at_hits(query, recent):
     # names that start with the query first, the latest speaker first among equals
     q = query.lower()
@@ -487,7 +491,19 @@ class Options:
                       highlightcolor=ACCENT, activebackground=PICKED, activeforeground=FG, borderwidth=0, width=12)
         box["menu"].configure(bg=INPUT, fg=FG, font=self.font, activebackground=PICKED, activeforeground=FG,
                               relief="flat", borderwidth=0)
+        if key in BADGE_CHOICES:
+            self.pictures(box, key, var)
         return box
+
+    def pictures(self, box, key, var):
+        # badge choices show the badge they pick, none and failed badges show only their name
+        photos = {v: self.chat.emotes.badge(BADGE_CHOICES[key].format(v)) for v in settings.CHOICES[key] if v != "none"}
+        for i, v in enumerate(settings.CHOICES[key]):
+            if photos.get(v):
+                box["menu"].entryconfigure(i, image=photos[v], compound="left")
+        show = lambda *_: box.configure(image=photos.get(var.get()) or "", compound="left")
+        var.trace_add("write", show)
+        show()
 
     def show(self, page):
         for f in self.frames.values():
@@ -781,7 +797,7 @@ class Chat:
 
     def agent_row(self, name, tags, z):
         # the badges like in chat, or a dot in the agent's colour when none loaded
-        photos = [ph for ph in map(self.emotes.badge, emotes.badges_for(name)) if ph]
+        photos = [ph for ph in map(self.emotes.badge, emotes.badges_for(name, self.cfg)) if ph]
         for photo in photos:
             self.pop.image_create("end", image=photo, align="center", padx=round(2 * z))
         if not photos:
@@ -1022,7 +1038,7 @@ class Chat:
 
     def badges(self, who, row):
         gap = round(3 * self.size / BASE_PT)
-        for name in emotes.badges_for(who):
+        for name in emotes.badges_for(who, self.cfg):
             photo = self.emotes.badge(name)
             if photo:
                 self.text.image_create("end", image=photo, align=INLINE, padx=gap)
