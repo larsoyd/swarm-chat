@@ -301,8 +301,9 @@ def render_emoji(seq, height, font):
     im = Image.new("RGBA", (box[2], box[3]))
     ImageDraw.Draw(im).text((0, 0), seq, font=face, embedded_color=True)
     ink = im.getchannel("A").getbbox()
-    if not ink:
-        raise ValueError(f"font draws nothing for {seq!r}")
+    # a font without the emoji draws grey letters or a box
+    if not ink or not im.convert("RGB").convert("HSV").getchannel("S").getbbox():
+        raise ValueError(f"font draws no colour for {seq!r}")
     im = im.crop(ink)
     scale = height / max(im.size)
     im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.LANCZOS)
@@ -319,7 +320,10 @@ def twemoji_url(seq):
 
 def emoji_frames(seq, height, d, font):
     if font:
-        return [(render_emoji(seq, height, font), 100)]
+        try:
+            return [(render_emoji(seq, height, font), 100)]
+        except ValueError as e:
+            log(f"emoji font failed err={e} next=twemoji")
     path = image_file(d, twemoji_url(seq))
     if path is None:
         raise OSError(f"no twemoji for {seq!r}")

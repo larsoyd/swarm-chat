@@ -508,7 +508,9 @@ class TestEmotes(unittest.TestCase):
     def test_emoji_renders_in_colour_from_the_system_font(self):
         font = self.em.emoji_font()
         self.assertIsNotNone(font, "no colour emoji font on this machine")
-        for seq in ("\U0001F600", "\U0001F469\u200D\U0001F4BB", "\U0001F1F3\U0001F1F4", "1\uFE0F\u20E3"):
+        # segoe ui emoji has no flags
+        flag = () if swarmlib.WINDOWS else ("\U0001F1F3\U0001F1F4",)
+        for seq in ("\U0001F600", "\U0001F469\u200D\U0001F4BB", "1\uFE0F\u20E3", *flag):
             im = self.em.render_emoji(seq, 28, font)
             self.assertEqual((im.mode, im.size), ("RGBA", (28, 28)), seq)
             hsv = im.convert("RGB").convert("HSV").get_flattened_data()
@@ -535,6 +537,12 @@ class TestEmotes(unittest.TestCase):
         got = self.em.emoji_frames(seq, 28, self.dir, None)
         self.assertEqual([(f.size, f.getpixel((5, 5))) for f, _ in got], [((28, 28), (250, 200, 0, 255))])
         self.assertEqual(self.em.emoji_frames(seq, 28, self.dir, self.em.emoji_font())[0][0].height, 28)
+        plain = "C:/Windows/Fonts/arial.ttf" if swarmlib.WINDOWS else subprocess.run(
+            ["fc-match", "-f", "%{file}", "sans"], capture_output=True, text=True, timeout=5).stdout
+        with self.assertRaises(ValueError):
+            self.em.render_emoji(seq, 28, plain)
+        got = self.em.emoji_frames(seq, 28, self.dir, plain)
+        self.assertEqual(got[0][0].getpixel((5, 5)), (250, 200, 0, 255), "a font without colour falls back")
 
     def test_parse_bttv(self):
         got = self.em.parse_bttv(BTTV)
