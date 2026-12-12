@@ -203,6 +203,7 @@ def cmd_update(a):
     import update
     try:
         update.require_install(update.HOME)
+        update.prune(update.HOME)
         release = update.latest()
         available = update.newer(release)
         print(f"[update] current={update.current()} latest={release['version']} "

@@ -1071,6 +1071,7 @@ class Chat:
 
     def find_update(self):
         try:
+            update.prune(update.HOME)
             self.results.put(update.cached(settings.path().parent / "update.json"))
         except (update.Refused, OSError, ValueError, KeyError, TypeError) as e:
             self.results.put(e)

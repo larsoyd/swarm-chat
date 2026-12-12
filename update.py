@@ -106,7 +106,6 @@ def fetch(release, into):
 
 def install(staged, home=HOME, secs=60):
     require_install(home)
-    prune(home)
     files = sorted(p for p in staged.rglob("*") if p.is_file() and p.name != "VERSION")
     # VERSION goes last, so a copy that stops halfway is offered again
     for src in [*files, staged / "VERSION"]:
