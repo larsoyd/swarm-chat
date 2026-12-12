@@ -12,7 +12,8 @@ SPEC = {
     "emote_popup": (True, "Emotes", "Typing : and two letters opens the emote list"),
     "code_style": (True, "Code", "Style inline code"),
     "code_hover": (True, "Code", "Hovering code, file names or commits shows their context"),
-    "click_files": (True, "Code", "Clicking a file name shows it in the file manager"),
+    "bare_names": (6, "Code", "Most bare code names per message looked up as definitions"),
+    "click_files": (True, "Code", "Clicking a file name or definition shows its file in the file manager"),
     "click_commits": (True, "Code", "Clicking a commit opens it on GitHub"),
     "emote_every": (3, "Agents", "Agents put an emote in about one message in N, findings never"),
     "banter": (True, "Agents", "Agents banter and react to each other"),
@@ -27,7 +28,7 @@ SPEC = {
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every": (1, 20), "temperature": (0.0, 1.0),
-          "max_subagents": (1, 8), "chat_delay_min_ms": (0, 5000), "chat_delay_max_ms": (0, 10000)}
+          "max_subagents": (1, 8), "bare_names": (0, 20), "chat_delay_min_ms": (0, 5000), "chat_delay_max_ms": (0, 10000)}
 log = logging.getLogger("swarm.cfg")
 
 

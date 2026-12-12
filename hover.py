@@ -9,7 +9,10 @@ FILE = r"(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7}"
 LINES = r"(?::(\d+)(?:-(\d+))?)?"
 # a bare hash needs a letter and a digit so plain numbers and words stay text
 HASH = r"(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}"
-BARE = re.compile(rf"(?<![\w/.:-])(?:({FILE}){LINES}|({HASH}))(?![\w/-])")
+# a bare hash or file ref followed by a call is code, not a ref
+BARE = re.compile(rf"(?<![\w/.:-])(?:({FILE}){LINES}|({HASH}))(?![\w/(-])")
+NAME = re.compile(r"(?<![\w/.:@-])(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)(?:\(\))?(?![\w/@-]|\.\w)")
+URL = re.compile(r"\w+://\S+|www\.\S+")
 PATH = re.compile(rf"({FILE}|(?:[\w.-]+/)+[\w.-]+){LINES}")
 IDENT = re.compile(r"(?:\w+\.)*([A-Za-z_]\w*)(?:\(\))?")
 QUOTED = r"\"(?:\\.|[^\"\\])*\"?|'[^']*'?"
@@ -33,6 +36,26 @@ def file_ref(m):
 
 def bare_refs(text):
     return [(m.start(), m.end(), file_ref(m) if m[1] else ("commit", m[4])) for m in BARE.finditer(text)]
+
+
+def code_shaped(name):
+    # a call, a dotted name or snake case, never an abbreviation like e.g
+    return (name.endswith("()") or "_" in name.strip("_") or "." in name) and not re.fullmatch(r"(?:\w\.)+\w", name)
+
+
+def bare_names(text, codes, cap):
+    # the first cap distinct names in plain text worth a definition lookup
+    urls = [m.span() for m in URL.finditer(text)]
+    out = []
+    for m in NAME.finditer(text):
+        if (code_shaped(m[0]) and m[0] not in codes and m[0] not in out
+                and not any(a <= m.start() < b for a, b in urls)):
+            out.append(m[0])
+    return out[:cap]
+
+
+def name_ref(name):
+    return "ident", name.removesuffix("()").rpartition(".")[2]
 
 
 def candidates(code):
@@ -256,5 +279,5 @@ def lookup(project, refs):
             out = git(project, "grep", "-n", "-I", "-w", "-E", f"(def|class) {ref[1]}")
             if out:
                 rel, n, _ = out.splitlines()[0].split(":", 2)
-                return "def", *view(project, rel, int(n), int(n)), None
+                return "def", *view(project, rel, int(n), int(n)), inside(project, rel)
     return None

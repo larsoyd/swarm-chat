@@ -902,6 +902,27 @@ class TestHover(unittest.TestCase):
     def test_bare_refs_skip_numbers_words_and_urls(self):
         self.assertEqual(self.bare("took 1234567 ms, deadbeefcafe, v1.2 and https://x.org/a.py or a/b"), [])
         self.assertEqual(self.bare("abc123 is short, abcdef12345678901234567890123456789012345 too long"), [])
+        self.assertEqual(self.bare("call hover.lookup() and abc1234f()"), [], "a call is a name, not a file or hash")
+
+    def test_bare_names_are_code_shaped(self):
+        got = self.h.bare_names("run test_click_commit_opens, then wait_ready. call tokenize() and hover.lookup() "
+                                "on lexer.tokenize or wait_ready again", set(), 6)
+        self.assertEqual(got, ["test_click_commit_opens", "wait_ready", "tokenize()", "hover.lookup()", "lexer.tokenize"])
+
+    def test_bare_names_skip_words_urls_emotes_and_mentions(self):
+        names = self.h.bare_names
+        self.assertEqual(names("the parser fails on tokenize and Lexer, e.g. i.e. v1.2, _ and __init__", set(), 6), [])
+        self.assertEqual(names("https://x.org/a?q=foo_bar www.foo_bar.org @wait_ready peepo_happy", {"peepo_happy"}, 6),
+                         [])
+
+    def test_bare_names_capped_per_message(self):
+        text = " ".join(f"step_{i}" for i in range(9))
+        self.assertEqual(self.h.bare_names(text, set(), 6), [f"step_{i}" for i in range(6)])
+        self.assertEqual(self.h.bare_names(text, set(), 2), ["step_0", "step_1"])
+
+    def test_bare_name_looks_up_its_last_part(self):
+        self.assertEqual(self.h.name_ref("hover.lookup()"), ("ident", "lookup"))
+        self.assertEqual(self.h.name_ref("wait_ready"), ("ident", "wait_ready"))
 
     def test_code_candidates_in_order(self):
         c = self.h.candidates
@@ -1050,7 +1071,8 @@ class TestHover(unittest.TestCase):
         d, head = self.repo()
         self.assertEqual(self.h.lookup(d, self.h.candidates("lex.py:3"))[3], d.resolve() / "src" / "lex.py")
         self.assertEqual(self.h.lookup(d, self.h.candidates(head[:9]))[3], head, "the full hash")
-        self.assertIsNone(self.h.lookup(d, self.h.candidates("tokenize"))[3], "a definition opens nothing")
+        self.assertEqual(self.h.lookup(d, self.h.candidates("tokenize"))[3], d.resolve() / "src" / "lex.py",
+                         "a definition opens its file")
 
     def test_inside_keeps_files_under_the_project(self):
         d, _ = self.repo()
@@ -2409,6 +2431,40 @@ class TestWindow(unittest.TestCase):
                                f"https://github.com/own/proj/commit/{head}"])
         self.assertIn(f"[chat] open kind=file path={repo}/src/lex.py with=gdbus code=0", self.wlog())
         self.assertIn(f"[chat] open kind=commit sha={head} url=https://github.com/own/proj/commit/{head}", self.wlog())
+
+    def test_bare_names_link_to_their_definition(self):
+        import chat
+        import settings
+        repo = Path(self.root, "repo")
+        repo.mkdir()
+        code_repo(repo)
+        (repo / "src" / "t.py").write_text("def test_click_commit_opens(self):\n    pass\n")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+        captured = self.fake_opener()
+        self.start(cwd=repo)
+        self.post("ada", "the parser fails in test_click_commit_opens")
+        self.post("bix", "the lexer: lex.tokenize and tokenize() but no_such_def")
+        self.post("cog", " ".join(f"step_{i}" for i in range(9)))
+        wait_for(lambda: "shown cog:" in self.wlog() and self.wlog().count("[chat] lookup ") >= 10, 10, "lookups")
+        time.sleep(0.5)
+        lookups = [l.split(" ms=")[0] for l in self.wlog().splitlines() if l.startswith("[chat] lookup ")]
+        self.assertEqual(sorted(lookups), sorted(
+            ["[chat] lookup ref=test_click_commit_opens kind=def", "[chat] lookup ref=lex.tokenize kind=def",
+             "[chat] lookup ref=tokenize() kind=def", "[chat] lookup ref=no_such_def kind=none"] +
+            [f"[chat] lookup ref=step_{i} kind=none" for i in range(settings.DEFAULTS["bare_names"])]))
+        im = self.shot(str(Path(SHOT).with_name("swarm-bare-names.png")))
+        px, bands = im.load(), self.bands(im)
+        dim = tuple(int(chat.LINK[i:i + 2], 16) for i in (1, 3, 5))
+        run = lambda b: max(sum(1 for x in range(150, 700) if px[x, y] == dim) for y in range(b[0], b[1]))
+        self.assertGreater(run(bands[0]), 100, "bare test name underlined")
+        self.assertLess(run(bands[2]), 10, "names without a def stay plain")
+        self.move(*self.last_light(im, bands[0]))
+        wait_for(lambda: "[chat] hover kind=code ref=test_click_commit_opens kind=def title=src/t.py:1" in self.wlog(),
+                 5, "def hover")
+        subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
+        wait_for(lambda: captured.exists() and "t.py" in captured.read_text(), 5, "def file shown")
+        self.assertIn((repo.resolve() / "src" / "t.py").as_uri(), captured.read_text())
+        self.assertNotIn("Traceback", self.wlog())
 
     def test_click_off_by_setting(self):
         _, _, got = self.click_refs({"click_files": False, "click_commits": False})
