@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import bisect
+import gc
 import importlib
 import json
 import math
@@ -162,7 +163,7 @@ class Emotes:
         # badges get their photo up front, it stays empty until the image lands
         key = ("badge:" + name,)
         if key not in self.photos:
-            self.photos[key] = tk.PhotoImage(name="badge_" + name)
+            self.photos[key] = tk.PhotoImage()
             self.request(key, [emotes.badge_source(name, self.height(key))])
         return None if key in self.failed else self.photos[key]
 
@@ -529,7 +530,7 @@ class Chat:
         self.text.bind("<Leave>", lambda _e: (self.hover.hide("leave"), self.point("none")))
         for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
             self.text.bind(seq, lambda _e: self.hover.hide("scroll"), add="+")
-        root.bind("<FocusOut>", lambda _e: self.tk.after_idle(self.unfocused))
+        self.hook("<FocusOut>", lambda _e: self.tk.after_idle(self.unfocused), every=False)
         self.restyle()
         self.build_popup(root)
         self.emotes = Emotes(self)
@@ -537,7 +538,7 @@ class Chat:
         self.project = hover.project(self.dir)
         self.lookups = Lookups(self, self.project) if self.project else None
         for seq, step in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0)):
-            self.bind_all(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
+            self.hook(f"<Control-{seq}>", lambda _e, s=step: self.zoom(s))
         self.retitle()
         log(f"start room={self.room} font={FAMILY} size={self.size} emotes={len(self.emotes.codes)} "
             f"config={settings.path()}")
@@ -547,8 +548,8 @@ class Chat:
         root.after(20, self.animate)
         self.mtimes, self.pending = sources(), None
         root.after(1000, self.watch)
-        self.bind_all("<F5>", lambda _e: self.reload("F5"))
-        self.bind_all("<Control-comma>", lambda _e: self.options())
+        self.hook("<F5>", lambda _e: self.reload("F5"))
+        self.hook("<Control-comma>", lambda _e: self.options())
         self.dialog = None
         if a.pin:
             self.pin.set(True)
@@ -586,7 +587,7 @@ class Chat:
         self.entry.pack(fill="x", padx=6, ipady=5)
         self.hint = tk.Label(box, text="Send message as THE_BOSS...", bg=INPUT, fg=HINT, font=self.font)
         self.hint.bind("<Button-1>", lambda _e: self.entry.focus_set())
-        self.typed.trace_add("write", lambda *_: (self.show_hint(), self.tk.after_idle(self.suggest)))
+        self.traced = self.typed.trace_add("write", lambda *_: (self.show_hint(), self.tk.after_idle(self.suggest)))
         self.show_hint()
         self.entry.bind("<Return>", self.send)
         self.cycle = None
@@ -809,6 +810,8 @@ class Chat:
             fresh = importlib.reload(sys.modules["chat"]) if "chat" in sys.modules else importlib.import_module("chat")
             self.teardown()
             fresh.Chat(a, self.tk, self.size)
+            # the old chat's photos and fonts go once this frame lets go of it, not at some later collection
+            self.tk.after_idle(gc.collect)
         except Exception as e:
             log(f"reload fallback=execv file={why} err={type(e).__name__}: {e}")
             self.restart(why)
@@ -818,8 +821,11 @@ class Chat:
         # nothing of this chat may run once the next one owns the root
         for job in self.tk.tk.splitlist(self.tk.tk.call("after", "info")):
             self.tk.after_cancel(job)
-        for seq in self.globals:
-            self.tk.unbind_all(seq)
+        # tcl keeps every python callback alive until its command is deleted, and with it this chat
+        for unbind, seq, command in self.globals:
+            unbind(seq)
+            self.tk.deletecommand(command)
+        self.typed.trace_remove("write", self.traced)
         for w in self.tk.winfo_children():
             w.destroy()
         self.emotes.stop()
@@ -832,9 +838,9 @@ class Chat:
         log(f"reloaded file={why} pid={os.getpid()} mode=execv")
         os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())] + argv)
 
-    def bind_all(self, seq, fn):
-        self.globals.append(seq)
-        self.tk.bind_all(seq, fn)
+    def hook(self, seq, fn, every=True):
+        bind, unbind = (self.tk.bind_all, self.tk.unbind_all) if every else (self.tk.bind, self.tk.unbind)
+        self.globals.append((unbind, seq, bind(seq, fn)))
 
     def retitle(self):
         n = len(self.agents)

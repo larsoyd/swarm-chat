@@ -1676,7 +1676,7 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         wait_for(lambda: "[chat] ready" in self.wlog(), 15, "ready")
         src = (skill / "chat.py").read_text()
-        line = '        self.bind_all("<Control-comma>", lambda _e: self.options())\n'
+        line = '        self.hook("<Control-comma>", lambda _e: self.options())\n'
         self.assertEqual(src.count(line), 1)
         (skill / "chat.py").write_text(src.replace(line, ""))
         wait_for(lambda: self.wlog().count("[chat] ready") == 2, 10, "ready after the edit reload")
@@ -1686,6 +1686,31 @@ class TestWindow(unittest.TestCase):
         time.sleep(1)
         self.assertNotIn("[chat] options open", self.wlog())
         self.assertNotIn("Traceback", self.wlog())
+
+    def test_badges_survive_a_reload(self):
+        # the old chat's images are collected on reload and must not take the new ones with them
+        import emotes
+        from PIL import Image
+        blue = (1, 2, 250)
+        cache = Path(self.env["SWARM_EMOTE_CACHE"])
+        Image.new("RGBA", (36, 36), blue + (255,)).save(emotes.image_path(cache, emotes.badge_source("broadcaster", 26)), "PNG")
+        self.start()
+        self.post("boss", "badge row")
+        wait_for(lambda: "loaded key=badge:broadcaster" in self.wlog(), 10, "badge loaded")
+        self.reload_by_f5(2)
+        wait_for(lambda: self.wlog().count("loaded key=badge:broadcaster") == 2, 10, "badge loaded after reload")
+        time.sleep(0.8)
+        im = self.shot(str(Path(SHOT).with_name("swarm-badge-reload.png")))
+        self.assertTrue(self.columns(im, lambda p: p == blue), "badge gone after the reload")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_reload_keeps_the_max_hours_deadline(self):
+        t0 = time.monotonic()
+        self.start("--max-hours", "0.0025")
+        wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
+        time.sleep(max(0, t0 + 5 - time.monotonic()))
+        self.reload_by_f5(2)
+        wait_for(lambda: not pgid_alive(self.pgid), t0 + 9 + 3 - time.monotonic(), "exit at the first deadline")
 
     def test_reloads_do_not_pile_up_threads(self):
         self.start()
