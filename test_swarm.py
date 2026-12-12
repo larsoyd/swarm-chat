@@ -1700,7 +1700,8 @@ class TestWindow(unittest.TestCase):
         self.keys("Tab", "Up")
         self.click(opts, -50, -22)
         wait_for(lambda: json.loads(cfg.read_text())["emote_every"] == 4, 5, "spinbox steps up by one")
-        self.keys("Tab", "Tab", "Up")
+        # past the banter switch and its rate to the temperature
+        self.keys("Tab", "Tab", "Tab", "Up")
         self.click(opts, -50, -22)
         wait_for(lambda: json.loads(cfg.read_text())["temperature"] == 0.6, 5, "temperature steps by 0.1")
         self.click(opts, 40, 55)
