@@ -1999,6 +1999,23 @@ class TestWindow(unittest.TestCase):
         self.assertNotIn(colours["broadcaster"], set(im.get_flattened_data()))
         self.assertNotIn("key=badge:broadcaster", self.wlog())
 
+    def test_boss_line_wears_their_own_png_at_badge_size(self):
+        from PIL import Image
+        own, colour = Path(self.root, "me.png"), (240, 7, 130)
+        Image.new("RGBA", (200, 200), colour + (255,)).save(own)
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"boss_badge": "none", "boss_clanker": "boss",
+                                                              "boss_clanker_image": str(own)}))
+        self.start()
+        self.post("boss", "my own face")
+        wait_for(lambda: f"loaded key=badge:{own}" in self.wlog(), 10, "own badge loaded")
+        time.sleep(0.8)
+        im = self.shot(str(Path(SHOT).with_name("swarm-own-badge.png")))
+        side = round(18 * 16 / 11)
+        n = sum(1 for p in im.get_flattened_data() if p == colour)
+        self.assertTrue(0.8 * side * side < n < 1.2 * side * side, f"own badge pixels={n} want ~{side * side}")
+        self.assertLess(max(self.columns(im, lambda p: p == colour)), 140, "own badge should sit before the name")
+        self.assertNotIn("badge:clanker-boss", self.wlog())
+
     def test_badges_centred_on_rows_with_emotes(self):
         import emotes
         from PIL import Image
