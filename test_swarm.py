@@ -962,6 +962,33 @@ class TestHover(unittest.TestCase):
         self.assertEqual(self.h.syntax("class Chat:"), [("class", "kw"), (" ", None), ("Chat", "name"), (":", None)])
         self.assertEqual(self.h.syntax("x2 = ifdef"), [("x2 = ifdef", None)], "words inside names stay plain")
 
+    def test_shell_chip_tokens(self):
+        sh = self.h.shell
+        self.assertEqual(sh('codex exec -s workspace-write -o W.md -- "brief"'),
+                         [("codex", "cmd"), (" exec ", None), ("-s", "flag"), (" workspace-write ", None),
+                          ("-o", "flag"), (" ", None), ("W.md", "path"), (" ", None), ("--", "flag"), (" ", None),
+                          ('"brief"', "str")])
+        self.assertEqual(sh('swarm post --room r --as x "hi there"'),
+                         [("swarm", "cmd"), (" post ", None), ("--room", "flag"), (" r ", None), ("--as", "flag"),
+                          (" x ", None), ('"hi there"', "str")])
+        self.assertEqual(sh("git show --stat HEAD~1"),
+                         [("git", "cmd"), (" show ", None), ("--stat", "flag"), (" HEAD~1", None)])
+        self.assertEqual(sh("python3 test_swarm.py"), [("python3", "cmd"), (" ", None), ("test_swarm.py", "path")])
+
+    def test_shell_chip_values_numbers_and_pipes(self):
+        self.assertEqual(self.h.shell("timeout 900 rg --max=12 --glob='*.py' -n foo src/ | head -n 5"),
+                         [("timeout", "cmd"), (" ", None), ("900", "num"), (" rg ", None), ("--max", "flag"),
+                          ("=", None), ("12", "val"), (" ", None), ("--glob", "flag"), ("=", None), ("'*.py'", "str"),
+                          (" ", None), ("-n", "flag"), (" foo ", None), ("src/", "path"), (" | ", None),
+                          ("head", "cmd"), (" ", None), ("-n", "flag"), (" ", None), ("5", "num")])
+        self.assertEqual(self.h.shell("make PREFIX=/usr"),
+                         [("make", "cmd"), (" PREFIX=", None), ("/usr", "val")])
+
+    def test_shell_chip_leaves_refs_and_code_alone(self):
+        for chip in ("tokenize", "src/lex.py:20", "chat.py", "abc1234f", "x = foo(1)", "def f(x):", "a == b",
+                     " leading space"):
+            self.assertIsNone(self.h.shell(chip), chip)
+
     def test_stat_bars(self):
         self.assertEqual(self.h.stat(" src/lex.py | 31 +++++---"),
                          [(" src/lex.py | 31 ", None), ("+++++", "add"), ("---", "del")])
