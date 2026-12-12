@@ -1981,12 +1981,52 @@ class TestWindow(unittest.TestCase):
         self.assertLess(sum(px[x, y] == code_bg for x in range(700) for y in range(bands[2][0], bands[2][1])), 50,
                         "no code style")
         pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
-        for xy in (self.last_light(im, bands[1]), self.last_light(im, bands[2]), pink[len(pink) // 2]):
+        gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
+        for xy in (gold[len(gold) // 2], self.last_light(im, bands[2]), pink[len(pink) // 2]):
             self.move(*xy)
             time.sleep(0.8)
         self.assertNotIn("[chat] hover kind", self.wlog())
         self.assertNotIn("[chat] lookup", self.wlog())
         self.assertNotIn("Traceback", self.wlog())
+
+    def test_each_hover_setting_turns_off_only_its_hover(self):
+        import chat
+        from PIL import Image
+        big = Path(self.root, "big.png")
+        Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
+        repo = Path(self.root, "repo")
+        repo.mkdir()
+        code_repo(repo)
+        code_bg = tuple(int(chat.CODE_BG[i:i + 2], 16) for i in (1, 3, 5))
+        kinds = {"mention_hover": "mention", "code_hover": "code", "image_hover": "image"}
+        for key in [None, *kinds]:
+            Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({key: False} if key else {}))
+            start = len(self.wlog()) if Path(self.root, "g", "window.log").exists() else 0
+            self.start(cwd=repo)
+            if not start:
+                self.post("boss", "ship it")
+                self.post("ada", "on it @THE_BOSS")
+                self.post("bix", "look at `src/lex.py:20`")
+                swarmlib.post("g", "pixel", "", image=str(big))
+            wait_for(lambda: "[chat] image shown path=" in self.wlog()[start:], 10, "thumbnail")
+            wait_for(lambda: key == "code_hover" or "[chat] lookup ref=src/lex.py:20" in self.wlog()[start:], 10, "lookup")
+            time.sleep(0.5)
+            im = self.shot(f"{self.root}/off.png")
+            px, bands = im.load(), self.bands(im)
+            centre = lambda pts: (sum(p[0] for p in pts) // len(pts), sum(p[1] for p in pts) // len(pts))
+            gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
+            chip = [(x, y) for x in range(150, 700) for y in range(*bands[2][:2]) if px[x, y] == code_bg]
+            pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
+            for n, pts in enumerate((gold, chip, pink), 1):
+                self.move(*centre(pts))
+                time.sleep(0.8)
+                self.move(1000, 760)
+                time.sleep(0.2)
+            shown = {k for k in kinds.values() if f"[chat] hover kind={k} " in self.wlog()[start:]}
+            self.assertEqual(shown, set(kinds.values()) - {kinds.get(key)}, f"{key} false hides only its own hover")
+            self.assertNotIn("Traceback", self.wlog())
+            run("stop", "--room", "g", env=self.env)
+            wait_for(lambda: not pgid_alive(self.pgid), 10, "window exit")
 
     def titles(self):
         out = []
