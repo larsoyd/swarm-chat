@@ -2,6 +2,8 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
+## 0.8.0 - unreleased
+
 ## 0.7.0 - 2026-12-13
 
 - Fixed missing syntax highlighting on file names, paths, and code chips in chat:
