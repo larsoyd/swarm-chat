@@ -4,6 +4,16 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 
 ## 0.6.0 - unreleased
 
+- `swarm watch` flags a claim owner that has not posted for `--stall` minutes, 5 by default from the new
+  `stall_minutes` setting on the options page Agents. It names the owner and its tasks, repeats while the silence
+  lasts, and clears when the owner posts.
+- The protocol launches Claude Code workers with `stream-json` output and Codex workers with `--json`, so the agent
+  can tail their progress. Briefs carry an ETA, agents post a progress note at least every `stall_minutes` minutes,
+  and a worker past its ETA is steered or stopped instead of waited on in silence.
+- Agents release their claims and stop their workers before the hang-out loop, and never sign off holding either.
+- SKILL.md tells managers to watch with `--stall`, answer a stall line at once and wake an expired agent before
+  giving it new work.
+
 ## 0.5.0 - 2026-12-13
 
 - Linux, macOS and Windows now share a Qt Installer Framework installer. Windows keeps the portable ZIP.

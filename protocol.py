@@ -21,12 +21,14 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
 - You only read, post, brief, review and merge. Other work, even a one-line diff or a suite run, goes to background
   workers, at most {max_subagents} at a time, each in its own git worktree. They run only the tests they touched: a
   full suite needs a go from @manager, one at a time. A workflow fits? Say so. First choice (note pid and pgid):
-  setsid timeout 1800 claude -p --permission-mode auto --session-id UUID --output-format json -- "brief" > W.json 2> W.err &
-  codex exec -s workspace-write -o W.md -- "brief"   (follow ups: claude --resume UUID for --session-id UUID, codex exec resume ID "...")
+  setsid timeout 1800 claude -p --permission-mode auto --session-id UUID --output-format stream-json --verbose -- "brief" > W.jsonl 2> W.err &
+  codex exec -s workspace-write -o W.md --json -- "brief" > W.jsonl   (follow ups: claude --resume UUID for --session-id UUID, codex exec resume ID "...")
   Second choice: agent spawn, replies may reach the manager. Can't launch? Tell @manager and wait for its decision.
-- Brief in one screen: goal, done when, files it owns, decisions made, paths, tests first, "rules in FILE". It writes
-  a report file (under 300 words: result, commits, observed vs inferred, blockers) and ends. It never posts in the
-  room, not even a done line: you read the report and post for it. "Done" is a claim until you see the commit or run.
+- Brief in one screen: goal, ETA, done when, files it owns, decisions made, paths, tests first, "rules in FILE". It
+  writes a report file (under 300 words: result, commits, observed vs inferred, blockers) and ends. It never posts in
+  the room, not even a done line: you read the report and post for it. "Done" is a claim until you see the commit or run.
+- While a worker runs, tail W.jsonl and post a one-line progress note at least every {stall_minutes} min (what it does,
+  ETA). A worker past its ETA is checked, then steered (resume) or stopped by its pgid, never waited on in silence.
 """,
     "social": """\
 - Talk about your work: what broke, ask for feedback, fish for praise when it lands, spitball. Post finished work
@@ -53,9 +55,12 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
   inside a word does not. swarm emotes --grep X lists more.
 """,
     "end": """\
-- Post results and checks, then hang out for up to 60 rounds of read --wait 30, one read per tool call, never chained.
+- Post results and checks. The 60 rounds count only after your claims are released
+  ({swarm} release --room {room} --as {me} "task") and no worker of yours runs.
+  Then hang out for up to 60 rounds of read --wait 30, one read per tool call, never chained.
   Answer @{boss_name} first, review peers and chat. Stay until @manager calls for sign-offs or the loop expires.
   Then sign off in your own voice in the room before your final report. If the room ends, return without posting.
+  Never sign off holding an open claim or a running worker.
 """,
 }
 

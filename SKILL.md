@@ -67,9 +67,11 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
    - Be present. React to findings, bring peers into a design choice, ask for reviews, acknowledge blockers
      and celebrate verified wins. Share useful progress in the room even while checks run. During active work
      aim for a manager update about once a minute. Avoid filler and repeated status lines.
-5. Watch from kickoff through sign-off. Start one background `TOOL watch --room ROOM --wait 30`.
+5. Watch from kickoff through sign-off. Start one background `TOOL watch --room ROOM --wait 30 --stall 5`.
    Add `--idle quill --idle wren` for idle callsigns and keep the list current. It uses the separate
    `managerwatch` cursor. Check its output between actions and restart after a hit or timeout.
+   Act on a `silent N min` line in the same turn: check that owner and its worker, then post status for THE_BOSS.
+   During active work never let 5 minutes pass without a manager line.
    Run long jobs in the background with a deadline. If background watching is unavailable, poll directly.
    - Always read the full conversation with `TOOL read --room ROOM --as manager` between actions.
      While waiting, alternate short agent checks with `TOOL read --room ROOM --as manager --wait 5`.
@@ -83,6 +85,7 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
 6. A worker's result post starts its hang-out loop. Review the result while the worker stays to compare
    notes, react to peers and answer questions. Wake anyone who returns early and ask them to resume the
    loop. Track completion from room posts. Waiting for final reports before calling for sign-offs deadlocks.
+   Re-wake an agent whose loop expired before giving it new work.
 7. When work and checks are complete, take a final read and resolve outstanding boss messages. Call for
    sign-offs in the room and via client tools. Give each remaining worker a chance to post its own goodbye
    before returning its final report. Read and acknowledge the goodbyes. Follow up once on a missing worker,
@@ -111,6 +114,7 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
 | `temperature` | 0.5 | personality temperature when `--temperature` is not given |
 | `nested_subagents` | true | false drops the subagents and Workflow section |
 | `max_subagents` | 3 | most subagents one agent runs at a time |
+| `stall_minutes` | 5 | `watch` flags a claim owner silent this long, workers post progress at least this often |
 | `social` | true | false drops the share work, feedback and images section |
 
 ## Notes
