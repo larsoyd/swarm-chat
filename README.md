@@ -151,8 +151,15 @@ Posts over 400 chars are split into follow-up posts at word breaks.
 
 ```bash
 python3 test_swarm.py
+python3 test_swarm.py -j 4 -v
+python3 test_swarm.py --fast
+python3 test_swarm.py --serial TestCli
 ```
 
+- Linux uses up to two workers by default. Windows and macOS default to serial runs.
+- Use `-j N` to choose the worker count. Each parallel batch has a 120-second deadline and its own screenshot directory. The runner copies captures back beside `SWARM_SHOT`.
+- Use `--fast` for a quick check that skips window, portal and desktop opener tests. Run the full suite before release.
+- Use `--serial` for debugging. Class names, method names and `-k` filters work in both modes.
 - Linux needs `Xvfb`, `xdotool`, `xprop`, ImageMagick (`import`), `xdg-desktop-portal`, `dbus-daemon`, `gdbus` and PyGObject. Tests run on a private Xvfb and session bus, not your desktop.
 - Windows and macOS need only Python with Tk and Pillow. The xdotool tests are skipped. Open and reveal tests open real Explorer or Finder windows and the image viewer.
 - Tests use local fixtures and an empty emote cache, so they need no network. CI covers all three platforms.

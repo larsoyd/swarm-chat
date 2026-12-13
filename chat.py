@@ -46,7 +46,17 @@ INPUT_LINES = 4
 FAMILY, BASE_PT = "Segoe UI" if lib.WINDOWS else "Helvetica Neue" if lib.MACOS else "Liberation Sans", 11
 MONO = "Consolas" if lib.WINDOWS else "Menlo" if lib.MACOS else "Liberation Mono"
 CODE, LINK, HOT, UPDATE = "#b0cce9", "#7f8ca3", "#2c3442", "#2e7d32"
-HOVER_MS, MENTION_WRAP, CODE_WRAP = 300, 60, 100
+
+
+def _env_ms(name, default=300):
+    try:
+        v = int(os.environ.get(name, ""))
+        return v if v > 0 else default
+    except ValueError:
+        return default
+
+
+HOVER_MS, MENTION_WRAP, CODE_WRAP = _env_ms("SWARM_HOVER_MS"), 60, 100
 # muted code colours for the dark theme, diffstat bars like git
 SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26a", "name": "#7fb4e0",
              "add": "#3fb950", "del": "#f85149"}
@@ -385,20 +395,23 @@ class Emotes:
 
     def drain(self):
         from PIL import ImageTk
+        did = False
         while True:
             try:
                 item = self.done.get_nowait()
             except queue.Empty:
-                return
+                return did
             if item[0] == "index":
                 fresh, self.codes = item[1].keys() != self.codes.keys(), item[1]
                 if fresh:
                     self.view.rebuild()
+                    did = True
                 continue
             _, key, fr, gen, secs = item
             kind, _, name = key[0].partition(":")
             if gen != self.gen and kind != "full":
                 continue
+            did = True
             if kind == "full" and fr:
                 self.photos[key] = ImageTk.PhotoImage(fr[0][0])
                 self.view.hover.landed()
@@ -477,11 +490,13 @@ class Lookups:
         return self.found[token]
 
     def drain(self):
+        did = False
         while True:
             try:
                 token, got, secs = self.done.get_nowait()
             except queue.Empty:
-                return
+                return did
+            did = True
             self.found[token] = got
             log(f"lookup ref={token} kind={got[0] if got else 'none'} ms={secs * 1000:.0f}")
             if got:
@@ -1694,10 +1709,20 @@ class Chat:
         self.stick()
         log(f"rebuild messages={len(self.history)} emotes={len(self.emotes.codes)}")
 
+    def painted(self):
+        if not os.environ.get("SWARM_TEST_PAINT"):
+            return
+        # empty badge placeholders change the hit targets when their images arrive
+        if any(k[0].startswith("badge:") and k not in self.emotes.frames and k not in self.emotes.failed
+               for k in self.emotes.urls):
+            return
+        self.tk.update_idletasks()
+        log(f"painted messages={len(self.history)}")
+
     def animate(self):
         self.emotes.animate()
-        if self.lookups:
-            self.lookups.drain()
+        if self.lookups and self.lookups.drain():
+            self.painted()
         self.tk.after(20, self.animate)
 
     def claims(self):
@@ -1713,7 +1738,7 @@ class Chat:
             pass
 
     def tick(self):
-        self.emotes.drain()
+        drained = self.emotes.drain()
         self.claims()
         msgs, self.offset = lib.read_from(self.dir / "chat.jsonl", self.offset)
         for m in msgs:
@@ -1726,6 +1751,8 @@ class Chat:
             self.tk.after(4000, self.tk.destroy)
             return
         self.stick()
+        if drained or msgs:
+            self.painted()
         # tests and tools sync on this, after a reload tk parks focus on the bare window for a moment
         if not self.ready and self.tk.winfo_viewable() and self.holder() != "window":
             self.ready = True
@@ -1753,10 +1780,14 @@ class Chat:
 
     def release(self, until=None):
         until = time.monotonic() if until is None else until
+        did = False
         while self.waiting and self.waiting[0][0] <= until:
             self.display(self.waiting.pop(0)[1])
             self.retitle()
             self.stick()
+            did = True
+        if did and until != float("inf"):
+            self.painted()
 
     def display(self, m):
         self.history.append(m)
@@ -1792,7 +1823,7 @@ def main():
     ap.add_argument("--dir", required=True)
     ap.add_argument("--room", required=True)
     ap.add_argument("--max-hours", type=float, default=6)
-    ap.add_argument("--poll-ms", type=int, default=300)
+    ap.add_argument("--poll-ms", type=int, default=_env_ms("SWARM_POLL_MS"))
     ap.add_argument("--font-size", type=int, default=16)
     ap.add_argument("--geometry")
     ap.add_argument("--pin", action="store_true")

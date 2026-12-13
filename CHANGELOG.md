@@ -4,6 +4,13 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 
 ## 0.8.0 - unreleased
 
+- Render a single backticked @mention as a live mention.
+- Document desktop access for Antigravity when starting a room.
+- Run Linux tests in parallel and synchronize window checks with rendering. Added `-j N`, `--serial` and `--fast`.
+  On Linux with Python 3.14.10 and private Xvfb displays, `python test_swarm.py -j 4 -v` took 55.08 seconds
+  (267 passed, 10 skipped). The earlier serial run took 351.44 seconds (261 passed, 10 skipped).
+  `python test_swarm.py --fast -j 2` passed 178 tests in 19.92 seconds.
+
 ## 0.7.0 - 2026-12-13
 
 - Fixed missing syntax highlighting on file names, paths, and code chips in chat:

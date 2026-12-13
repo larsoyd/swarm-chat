@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import ast
 import contextlib
 import functools
@@ -1679,6 +1680,29 @@ class Low:
 
 
 class TestDelay(unittest.TestCase):
+    def test_timer_override_requires_positive_milliseconds(self):
+        import chat
+        for raw, expected in (("30", 30), ("0", 300), ("-1", 300), ("bad", 300), ("", 300)):
+            with self.subTest(raw=raw), unittest.mock.patch.dict(os.environ, SWARM_POLL_MS=raw):
+                self.assertEqual(chat._env_ms("SWARM_POLL_MS"), expected)
+
+    def test_paint_waits_for_badges_to_settle(self):
+        import chat
+        view = unittest.mock.Mock(history=[])
+        badge = ("badge:test",)
+        view.emotes = types.SimpleNamespace(urls={badge: "test"}, frames={}, failed=set())
+        with unittest.mock.patch.dict(os.environ, SWARM_TEST_PAINT="1"), unittest.mock.patch.object(chat, "log") as log:
+            chat.Chat.painted(view)
+            log.assert_not_called()
+            view.emotes.frames[badge] = object()
+            chat.Chat.painted(view)
+            view.tk.update_idletasks.assert_called_once()
+            log.assert_called_once_with("painted messages=0")
+            view.emotes.frames.clear()
+            view.emotes.failed.add(badge)
+            chat.Chat.painted(view)
+            self.assertEqual(log.call_count, 2)
+
     def setUp(self):
         import chat
         self.show_at = chat.show_at
@@ -3087,25 +3111,51 @@ class TestUpdate(unittest.TestCase):
         self.unchanged()
 
 
+def _pdeathsig(parent_pid):
+    if sys.platform != "linux":
+        return
+    import ctypes
+    libc = ctypes.CDLL(None)
+    if hasattr(libc, "prctl"):
+        libc.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG = 1
+    if os.getppid() != parent_pid:
+        os.kill(os.getpid(), signal.SIGTERM)
+
+
 class Xvfb:
     def __enter__(self):
         r, w = os.pipe()
+        preexec = functools.partial(_pdeathsig, os.getpid()) if sys.platform == "linux" else None
         self.proc = subprocess.Popen(["timeout", "300", "Xvfb", "-displayfd", str(w), "-screen", "0", "1024x768x24",
                                       "-nolisten", "tcp"], pass_fds=(w,), start_new_session=True,
-                                     stderr=subprocess.DEVNULL)
+                                     preexec_fn=preexec, stderr=subprocess.DEVNULL)
         os.close(w)
         self.pgid = self.proc.pid
         ready, _, _ = select.select([r], [], [], 10)
         if not ready:
             self.__exit__()
             raise RuntimeError("xvfb gave no display within 10s")
-        self.display = ":" + os.read(r, 32).decode().strip()
+        raw = os.read(r, 32).decode().strip()
         os.close(r)
+        if not raw:
+            self.__exit__()
+            raise RuntimeError("xvfb exited without giving a display")
+        self.display = ":" + raw
         return self
 
     def __exit__(self, *exc):
-        os.killpg(self.pgid, signal.SIGTERM)
-        self.proc.wait(timeout=10)
+        try:
+            os.killpg(self.pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(self.pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            self.proc.wait(timeout=5)
 
 
 @contextmanager
@@ -3141,12 +3191,14 @@ def window_ids(display, name):
     return r.stdout.split()
 
 
-def wait_for(cond, secs, what, every=0.1):
-    for _ in range(int(secs / every)):
+def wait_for(cond, secs, what, every=0.02):
+    deadline = time.monotonic() + max(0, secs)
+    while True:
         if cond():
             return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timeout after {secs}s waiting for {what}")
         time.sleep(every)
-    raise AssertionError(f"timeout after {secs}s waiting for {what}")
 
 
 def chat_pid(pgid):
@@ -3157,8 +3209,15 @@ def chat_pid(pgid):
 
 
 def pgid_alive(pgid):
-    r = subprocess.run(["ps", "-e", "-o", "pgid="], capture_output=True, text=True, timeout=10)
-    return str(pgid) in r.stdout.split()
+    if not pgid or pgid <= 0:
+        return False
+    try:
+        os.kill(-pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def window_alive(meta):
@@ -3284,6 +3343,21 @@ class TestWindow(unittest.TestCase):
         os.environ["SWARM_ROOT"] = self.root
         self.x = Xvfb().__enter__()
         self.env = gui_env(self.root, self.x.display)
+        self.env["SWARM_POLL_MS"] = "30"
+        self.env["SWARM_TEST_PAINT"] = "1"
+        self.env["SWARM_HOVER_MS"] = "30"
+
+    def wait_painted(self, marker, secs=10, what=None, start=0, after=None):
+        def ready():
+            log = self.wlog()[start:]
+            if callable(marker):
+                if not marker(log):
+                    return False
+                pos = log.rfind(after) if after else -1
+                return pos >= 0 and log.rfind("[chat] painted") > pos
+            need = (marker,) if isinstance(marker, str) else marker
+            return all(m in log for m in need) and log.rfind("[chat] painted") > max(log.rfind(m) for m in need)
+        wait_for(ready, secs, what or str(marker))
 
     def tearDown(self):
         meta = Path(self.root, "g", "window.json")
@@ -3323,7 +3397,7 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: '"typed by hand"' in log.read_text(), 5, "typed user message")
         typed = [json.loads(l) for l in log.read_text().splitlines() if "typed by hand" in l][0]
         self.assertEqual(typed["from"], "boss")
-        time.sleep(1)
+        self.wait_painted("shown THE_BOSS: typed by hand", 5, "boss message painted")
         subprocess.run(["import", "-display", self.x.display, "-window", "root", SHOT], timeout=20, check=True)
         self.assertTrue(Path(SHOT).stat().st_size > 1000)
         run("end", "--room", "g", env=self.env)
@@ -3369,8 +3443,8 @@ class TestWindow(unittest.TestCase):
         self.post("cog", "Clap for you", to="boss")
         self.post("cog", "@boss no double", to="boss")
         self.post("boss", "ship it catJAM")
-        wait_for(lambda: self.wlog().count("[emotes] loaded") >= 2, 10, "emote images loaded")
-        time.sleep(0.5)
+        self.wait_painted(("key=catJAM", "key=Clap TopHat frames=", "[chat] shown THE_BOSS: ship it catJAM"),
+                          10, "emote images loaded and painted")
         a = self.shot(f"{self.root}/a.png")
         magenta = sum(1 for p in a.get_flattened_data() if p[0] > 200 and p[1] < 60)
         cyan = sum(1 for p in a.get_flattened_data() if p[0] < 60 and p[1] > 200 and p[2] > 200)
@@ -3412,8 +3486,8 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: "key=catJAM frames=3 size=48x48" in self.wlog(), 5, "catJAM redrawn at 28*19/11 px")
         wait_for(lambda: "key=badge:clanker-default frames=1 size=31x31" in self.wlog(), 5, "badge redrawn at 18*19/11 px")
         subprocess.run(["xdotool", "key", "ctrl+0"], env=xenv, timeout=10)
-        wait_for(lambda: "[chat] zoom size=18" in self.wlog(), 5, "zoom reset")
-        time.sleep(1)
+        self.wait_painted(lambda l: l.count("key=catJAM frames=3 size=46x46") >= 2 and "[chat] zoom size=18" in l,
+                          5, "zoom reset painted", after="key=catJAM frames=3 size=46x46")
         self.shot(str(Path(SHOT).with_name("swarm-chatterino.png")))
         self.assertNotIn("Traceback", self.wlog())
 
@@ -3484,9 +3558,9 @@ class TestWindow(unittest.TestCase):
         self.start()
         for who in ("boss", "manager", two, one, none):
             self.post(who, f"hello from {who}")
-        wait_for(lambda: self.wlog().count("[emotes] loaded key=badge:") >= 3, 10, "badges loaded")
-        wait_for(lambda: "render failed key=badge:" + emotes.JOB_BADGES[one][0] in self.wlog(), 10, "broken badge")
-        time.sleep(0.8)
+        badge_keys = [f"loaded key=badge:{b}" for b in (*colours, *(f"clanker-{v}" for v in ("manager", "pixel", "scout", "default")))]
+        self.wait_painted([*badge_keys, f"[chat] badge dropped badge={emotes.JOB_BADGES[one][0]}"],
+                          10, "badges loaded and painted")
         im = self.shot(str(Path(SHOT).with_name("swarm-badges.png")))
         side = round(18 * 16 / 11)
         for badge, colour in colours.items():
@@ -3514,8 +3588,7 @@ class TestWindow(unittest.TestCase):
         Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({"boss_badge": "moderator", "boss_clanker": "boss"}))
         self.start()
         self.post("boss", "crown check")
-        wait_for(lambda: "loaded key=badge:clanker-boss" in self.wlog(), 10, "boss clanker loaded")
-        time.sleep(0.8)
+        self.wait_painted(("loaded key=badge:clanker-boss", "loaded key=badge:moderator"), 10, "boss badges loaded")
         im = self.shot(str(Path(SHOT).with_name("swarm-boss-badges.png")))
         side = round(18 * 16 / 11)
         n = sum(1 for p in im.get_flattened_data() if p == colours["moderator"])
@@ -3531,8 +3604,7 @@ class TestWindow(unittest.TestCase):
                                                               "boss_clanker_image": str(own)}))
         self.start()
         self.post("boss", "my own face")
-        wait_for(lambda: f"loaded key=badge:{own}" in self.wlog(), 10, "own badge loaded")
-        time.sleep(0.8)
+        self.wait_painted(f"loaded key=badge:{own}", 10, "own badge loaded")
         im = self.shot(str(Path(SHOT).with_name("swarm-own-badge.png")))
         side = round(18 * 16 / 11)
         n = sum(1 for p in im.get_flattened_data() if p == colour)
@@ -3555,8 +3627,8 @@ class TestWindow(unittest.TestCase):
         self.post("pixel", "Clap catJAM")
         self.post("scout", "no emotes here")
         self.post("ada", "a last row so the one above has an edge")
-        wait_for(lambda: self.wlog().count("[emotes] loaded") >= 6, 10, "emotes and badges loaded")
-        time.sleep(0.8)
+        self.wait_painted(("shown ada: a last row", "key=catJAM", "key=Clap TopHat frames=",
+                           *(f"loaded key=badge:{b}" for b in colours)), 10, "emotes and badges loaded")
         im = self.shot(str(Path(SHOT).with_name("swarm-badge-centre.png")))
         px = im.load()
         seen = {}
@@ -3584,8 +3656,7 @@ class TestWindow(unittest.TestCase):
                 ("eve", "sent the boss.gif", None, False), ("fay", "for you", "boss", True)]
         for who, text, to, _ in sent:
             self.post(who, text, to)
-        wait_for(lambda: "[chat] shown fay:" in self.wlog(), 10, "last row")
-        time.sleep(0.5)
+        self.wait_painted("[chat] shown fay:", 10, "last row")
         im = self.shot(str(Path(SHOT).with_name("swarm-mentions.png")))
         px = im.load()
         runs = []
@@ -3764,7 +3835,7 @@ class TestWindow(unittest.TestCase):
         wid = window_ids(self.x.display, "swarm: g")[0]
         subprocess.run(["xdotool", "key", "--window", wid, "ctrl+comma"], env=dict(os.environ, DISPLAY=self.x.display),
                        timeout=10)
-        time.sleep(1)
+        time.sleep(0.15)
         self.assertNotIn("[chat] options open", self.wlog())
         self.assertNotIn("Traceback", self.wlog())
 
@@ -3779,8 +3850,8 @@ class TestWindow(unittest.TestCase):
         self.post("boss", "badge row")
         wait_for(lambda: "loaded key=badge:broadcaster" in self.wlog(), 10, "badge loaded")
         self.reload_by_f5(2)
-        wait_for(lambda: self.wlog().count("loaded key=badge:broadcaster") == 2, 10, "badge loaded after reload")
-        time.sleep(0.8)
+        self.wait_painted(lambda l: l.count("loaded key=badge:broadcaster") == 2, 10,
+                          "badge loaded after reload", after="loaded key=badge:broadcaster")
         im = self.shot(str(Path(SHOT).with_name("swarm-badge-reload.png")))
         self.assertTrue(self.columns(im, lambda p: p == blue), "badge gone after the reload")
         self.assertNotIn("Traceback", self.wlog())
@@ -3811,7 +3882,7 @@ class TestWindow(unittest.TestCase):
         counts = [int(t) for t in re.findall(r"\[chat\] reloaded file=F5 pid=\d+ mode=inplace threads=(\d+)", self.wlog())]
         self.assertEqual(len(counts), 3, self.wlog()[-2000:])
         self.assertLessEqual(counts[-1], counts[0], f"threads per reload {counts}")
-        time.sleep(1)
+        wait_for(lambda: len(os.listdir(f"/proc/{pid}/task")) <= tasks + 1, 3, "old reload threads exit")
         self.assertEqual(chat_pid(self.pgid), pid)
         self.assertLessEqual(len(os.listdir(f"/proc/{pid}/task")), tasks + 1, "os threads after 3 reloads")
 
@@ -3828,9 +3899,8 @@ class TestWindow(unittest.TestCase):
         swarmlib.post("g", "pixel", "the new look", image=str(big))
         swarmlib.post("g", "scout", "", image=str(Path(self.root, "gone.png")))
         swarmlib.post("g", "ada", "after the images")
-        wait_for(lambda: "[chat] image missing path=" in self.wlog(), 10, "missing image line")
-        wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
-        time.sleep(0.5)
+        self.wait_painted(("[chat] image missing path=", "[chat] image shown path=", "[chat] shown ada: after the images"),
+                          10, "image and missing image painted")
         im = self.shot(str(Path(SHOT).with_name("swarm-images.png")))
         px = im.load()
         green = [(x, y) for x in range(im.width) for y in range(im.height) if px[x, y] == (10, 200, 30)]
@@ -3874,11 +3944,11 @@ class TestWindow(unittest.TestCase):
         subprocess.run(["xdotool", "mousemove", "--window", wid, "200", "200"], env=xenv, timeout=10)
         before = min(self.green_rows(f"{self.root}/s.png"))
         subprocess.run(["xdotool", "click", "--repeat", "2", "--delay", "50", "4"], env=xenv, timeout=10)
-        time.sleep(0.5)
+        wait_for(lambda: (rows := self.green_rows(f"{self.root}/s.png")) and min(rows) > before, 3, "wheel up moved view")
         after = self.green_rows(f"{self.root}/s.png")
         self.assertTrue(after and min(after) > before, f"wheel up over the image moves it down: {before} -> {after[:1]}")
         swarmlib.post("g", "ada", "new line while scrolled up")
-        time.sleep(1)
+        self.wait_painted("shown ada: new line while scrolled up", 5, "scrolled line painted")
         self.assertEqual(min(self.green_rows(f"{self.root}/s.png")), min(after), "scrolled up stays put")
         subprocess.run(["xdotool", "click", "--repeat", "30", "--delay", "20", "5"], env=xenv, timeout=20)
         for i in range(10):
@@ -3887,10 +3957,9 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: self.wlog().count("[chat] image shown") >= 2, 10, "second thumbnail")
         wait_for(self.image_fully_visible, 3, "back at bottom, following again")
         subprocess.run(["xdotool", "click", "1", "key", "--delay", "50", "Prior", "Prior"], env=xenv, timeout=10)
-        time.sleep(0.8)
-        self.assertFalse(self.image_fully_visible(), "page up moved the view")
+        wait_for(lambda: not self.image_fully_visible(), 3, "page up moved the view")
         swarmlib.post("g", "ada", "posted while paged up")
-        time.sleep(1)
+        self.wait_painted("shown ada: posted while paged up", 5, "paged up line painted")
         self.assertFalse(self.image_fully_visible(), "paged up stays put")
         subprocess.run(["xdotool", "key", "--delay", "50", "Next", "Next", "Next", "Next", "Next"], env=xenv, timeout=10)
         wait_for(self.image_fully_visible, 3, "page down back to the bottom")
@@ -3956,14 +4025,14 @@ class TestWindow(unittest.TestCase):
         emotes.save_index(d, {"ts": time.time(), "providers": {"bttv": bttv}})
 
     def keys(self, *keys):
-        subprocess.run(["xdotool", "key", "--delay", "60", *keys], env=dict(os.environ, DISPLAY=self.x.display),
+        subprocess.run(["xdotool", "key", "--delay", "4", *keys], env=dict(os.environ, DISPLAY=self.x.display),
                        timeout=20)
-        time.sleep(0.2)
+        time.sleep(0.03)
 
     def type(self, text):
-        subprocess.run(["xdotool", "type", "--delay", "40", text], env=dict(os.environ, DISPLAY=self.x.display),
+        subprocess.run(["xdotool", "type", "--delay", "4", text], env=dict(os.environ, DISPLAY=self.x.display),
                        timeout=20)
-        time.sleep(0.3)
+        time.sleep(0.03)
 
     def focus(self):
         wid = window_ids(self.x.display, "swarm: g")[0]
@@ -4023,11 +4092,12 @@ class TestWindow(unittest.TestCase):
         for who in ("ada", "bix", "bob", "otter", "scout"):
             self.post(who, f"{who} checking in")
         self.post("bix", "and again")
-        wait_for(lambda: "shown bix: and again" in self.wlog(), 5, "senders shown")
+        self.wait_painted(("shown bix: and again", "loaded key=badge:clanker-otter", "loaded key=badge:clanker-default"),
+                          10, "senders and badges")
         self.focus()
         self.type("hey @")
         wait_for(lambda: "[chat] popup query=@ shown=5 top=@bix,@scout,@otter" in self.wlog(), 5, "popup for a bare @")
-        time.sleep(0.5)
+        time.sleep(0.05)
         im = self.window_shot(window_ids(self.x.display, "swarm: g")[0], "swarm-at-popup.png")
         self.assertEqual(im.size, (720, 680), "shot cropped to the window")
         px = im.load()
@@ -4049,7 +4119,7 @@ class TestWindow(unittest.TestCase):
         self.type("o")
         wait_for(lambda: "[chat] popup query=@bo shown=1 top=@bob" in self.wlog(), 5, "filtered to bo")
         self.keys("Return")
-        self.assertIn("[chat] popup closed", self.wlog())
+        wait_for(lambda: "[chat] popup closed" in self.wlog(), 5, "popup closed")
         self.type("hi")
         self.sent("hey @bob hi", 1)
         self.type("@t")
@@ -4075,9 +4145,9 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: "shown bob: bob checking in" in self.wlog(), 5, "senders shown")
         self.focus()
         self.type("@")
-        time.sleep(0.5)
+        time.sleep(0.15)
         self.type("b")
-        time.sleep(0.5)
+        time.sleep(0.15)
         self.assertNotIn("[chat] popup", self.wlog())
         self.keys("Tab")
         self.type("hi")
@@ -4098,7 +4168,7 @@ class TestWindow(unittest.TestCase):
         w, h = self.size(wid)
         subprocess.run(["xdotool", "mousemove", "--window", wid, str(x % w), str(y % h), "click", "1"],
                        env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
-        time.sleep(0.3)
+        time.sleep(0.05)
 
     def window_shot(self, wid, name):
         path = str(Path(SHOT).with_name(name))
@@ -4134,16 +4204,16 @@ class TestWindow(unittest.TestCase):
             bar = self.window_shot(main, "swarm-update.png")
             return [(x, y) for x in range(bar.width) for y in range(bar.height - 45, bar.height)
                     if bar.getpixel((x, y)) == green]
-        time.sleep(0.5)
+        wait_for(button, 5, "green update button")
         hits = button()
         self.assertGreater(len(hits), 150, "a green update button in the input bar")
         xs, ys = [p[0] for p in hits], [p[1] for p in hits]
         self.click(main, (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
         wait_for(lambda: "[chat] update installed version=0.6.0" in self.wlog(), 20, "installed update")
         wait_for(lambda: "reloaded file=update" in self.wlog(), 10, "reload after update")
+        wait_for(lambda: self.wlog().count("[chat] ready") >= 2, 10, "ready after update reload")
         self.assertEqual((skill / "VERSION").read_text(), "0.6.0\n")
         self.assertEqual((skill / "SKILL.md").read_text(), "new 0.6.0")
-        time.sleep(0.5)
         self.assertEqual(button(), [], "no update button once current")
 
     def test_options_dialog(self):
@@ -4161,7 +4231,8 @@ class TestWindow(unittest.TestCase):
         self.click(main, (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
         wait_for(lambda: "[chat] options open" in self.wlog(), 5, "options opened by the gear")
         opts = self.options_window()
-        time.sleep(0.5)
+        wait_for(lambda: self.size(opts)[0] > 100, 5, "options window sized")
+        time.sleep(0.05)
         im = self.window_shot(opts, "swarm-options-images.png")
         self.assertEqual(im.size, self.size(opts), "shot cropped to the dialog")
         buttons = self.runs(im, im.height - 13, (0x24, 0x24, 0x24))
@@ -4188,7 +4259,7 @@ class TestWindow(unittest.TestCase):
         self.assertIn(f"[chat] options saved keys=mention_hover path={cfg}", self.wlog())
         self.click(opts, 40, 93)
         wait_for(lambda: "[chat] options page=Agents" in self.wlog(), 5, "Agents page by click")
-        time.sleep(0.3)
+        time.sleep(0.05)
         self.window_shot(opts, "swarm-options-agents.png")
         self.keys("Tab", "Up")
         self.click(opts, -50, -22)
@@ -4206,6 +4277,11 @@ class TestWindow(unittest.TestCase):
         self.focus()
         self.keys("ctrl+comma")
         opts = self.options_window()
+        def focused():
+            result = subprocess.run(["xdotool", "getwindowfocus"], env=self.env, capture_output=True,
+                                    text=True, timeout=5)
+            return result.stdout.strip() == opts
+        wait_for(focused, 5, "options list focused")
         self.keys("Down")
         wait_for(lambda: self.wlog().count("[chat] options page=Mentions") == 2, 5, "Mentions page again")
         self.click(opts, 110, -22)
@@ -4219,7 +4295,7 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(chat_pid(self.pgid), pid, "same pid after the reload")
         self.focus()
         self.type(":qx")
-        time.sleep(0.5)
+        time.sleep(0.15)
         self.assertNotIn("[chat] popup", self.wlog())
         self.assertNotIn("Traceback", self.wlog())
 
@@ -4236,11 +4312,11 @@ class TestWindow(unittest.TestCase):
         xenv = dict(os.environ, DISPLAY=self.x.display)
         subprocess.run(["xdotool", "mousemove", "--sync", "1000", "760"], env=xenv, timeout=10)
         self.type(":q")
+        time.sleep(0.15)
         self.assertNotIn("[chat] popup", self.wlog())
         self.type("x")
         wait_for(lambda: "[chat] popup query=qx shown=30 top=qxCat,QXclap,qxN00" in self.wlog(), 5, "popup for :qx")
-        wait_for(lambda: "[emotes] loaded key=pop:qxCat frames=3 size=47x47" in self.wlog(), 10, "big popup emote")
-        time.sleep(0.5)
+        self.wait_painted("[emotes] loaded key=pop:qxCat frames=3 size=47x47", 10, "big popup emote")
         im, box = self.popup_shot("swarm-popup.png")
         cat, clap = box(MAGENTA), box(CYAN)
         xs, ys = [p[0] for p in cat], [p[1] for p in cat]
@@ -4259,12 +4335,12 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(rows[0], rows[2], f"rows alternate {rows}")
         y = min(p[1] for p in clap) + (min(p[1] for p in clap) - min(ys)) + 20
         subprocess.run(["xdotool", "mousemove", "--sync", str(max(xs) + 300), str(y)], env=xenv, timeout=10)
-        time.sleep(0.3)
+        time.sleep(0.05)
         im, _ = self.popup_shot("swarm-popup-hover.png")
         self.assertEqual(im.load()[max(xs) + 200, y], (0x2e, 0x2e, 0x2e), "hover lights the row under the mouse")
         subprocess.run(["xdotool", "mousemove", "--sync", "1000", "760"], env=xenv, timeout=10)
         self.keys("Down", "Return")
-        self.assertIn("[chat] popup closed", self.wlog())
+        wait_for(lambda: "[chat] popup closed" in self.wlog(), 5, "popup closed")
         self.type("go")
         self.sent("QXclap go", 1)
         self.type("hey :qxb")
@@ -4273,21 +4349,20 @@ class TestWindow(unittest.TestCase):
         self.type(":qx")
         wait_for(lambda: self.wlog().count("[chat] popup query=qx ") == 3, 5, "popup again")
         self.keys("Escape")
-        time.sleep(0.3)
+        wait_for(lambda: self.wlog().count("[chat] popup closed") >= 2, 5, "Esc closes popup")
+        time.sleep(0.05)
         _, box = self.popup_shot("swarm-popup-esc.png")
         self.assertEqual(box(MAGENTA), [], "Esc hides the popup")
         self.keys("BackSpace", "BackSpace", "BackSpace")
         self.sent("hey aqxB", 2)
         self.type(":qxzz")
-        self.assertEqual(self.wlog().count("[chat] popup closed"), 4, self.wlog()[-800:])
+        wait_for(lambda: self.wlog().count("[chat] popup closed") == 4, 5, "popup closed on miss")
         self.keys(*["BackSpace"] * 5)
         n = self.wlog().count("[chat] popup query=qx ")
         self.type(":qx")
         wait_for(lambda: self.wlog().count("[chat] popup query=qx ") == n + 1, 5, "popup for the mouse")
-        time.sleep(0.5)
         self.keys("ctrl+plus")
-        wait_for(lambda: "[emotes] loaded key=pop:qxCat frames=3 size=49x49" in self.wlog(), 10, "popup follows zoom")
-        time.sleep(0.5)
+        self.wait_painted("[emotes] loaded key=pop:qxCat frames=3 size=49x49", 10, "popup follows zoom")
         _, box = self.popup_shot("swarm-popup-zoom.png")
         clap = box(CYAN)
         self.assertTrue(clap, "QXclap visible after zoom")
@@ -4295,16 +4370,21 @@ class TestWindow(unittest.TestCase):
         cx, cy = sum(p[0] for p in clap) // len(clap), sum(p[1] for p in clap) // len(clap)
         subprocess.run(["xdotool", "mousemove", "--sync", str(cx + 150), str(cy), "click", "1"],
                        env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
-        time.sleep(0.3)
+        wait_for(lambda: self.wlog().count("[chat] popup closed") >= 5, 5, "click closes popup")
         self.type("x")
         self.sent("QXclap x", 3)
         self.assertNotIn("Traceback", self.wlog())
 
-    def clipboard(self):
+    def clipboard(self, want=None):
         code = "import tkinter as tk; r = tk.Tk(); r.withdraw(); print(r.clipboard_get(), end='')"
-        r = subprocess.run([sys.executable, "-c", code], env=dict(self.env, DISPLAY=self.x.display),
-                           capture_output=True, text=True, timeout=10)
-        return r.stdout
+        def read():
+            r = subprocess.run([sys.executable, "-c", code], env=dict(self.env, DISPLAY=self.x.display),
+                               capture_output=True, text=True, timeout=10)
+            return r.stdout
+        if want is None:
+            return read()
+        wait_for(lambda: want in read(), 2, f"clipboard {want!r}")
+        return read()
 
     def vivid(self, im):
         return sum(1 for _, sat, val in im.convert("HSV").get_flattened_data() if sat > 120 and val > 120)
@@ -4314,24 +4394,22 @@ class TestWindow(unittest.TestCase):
         cfg.write_text(json.dumps({"emoji_images": False}))
         self.start()
         self.post("ada", "ship \U0001F600 it")
-        wait_for(lambda: "shown ada:" in self.wlog(), 5, "message")
-        time.sleep(0.5)
+        self.wait_painted("shown ada:", 5, "message painted")
         off = self.vivid(self.shot(f"{self.root}/off.png"))
         self.assertNotIn("key=emoji:", self.wlog())
         run("stop", "--room", "g", env=self.env)
         wait_for(lambda: not pgid_alive(self.pgid), 15, "window exit")
         cfg.write_text(json.dumps({"emoji_images": True}))
         self.start()
-        wait_for(lambda: "loaded key=emoji:\U0001F600 frames=1" in self.wlog(), 10, "emoji image")
-        time.sleep(0.5)
+        self.wait_painted("loaded key=emoji:\U0001F600 frames=1", 10, "emoji image")
         on = self.vivid(self.shot(f"{self.root}/on.png"))
         self.assertGreater(on - off, 28 * 28 // 4, f"colour pixels off={off} on={on}")
         self.focus()
         subprocess.run(["xdotool", "mousemove", "--sync", "5", "20", "mousedown", "1", "mousemove", "--sync", "690",
                         "20", "mouseup", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
-        time.sleep(0.3)
+        time.sleep(0.05)
         self.keys("ctrl+c")
-        self.assertIn("ada: ship \U0001F600 it", self.clipboard())
+        self.assertIn("ada: ship \U0001F600 it", self.clipboard("ada: ship \U0001F600 it"))
         self.assertNotIn("Traceback", self.wlog())
 
     def test_emoji_track_the_text_line(self):
@@ -4340,9 +4418,8 @@ class TestWindow(unittest.TestCase):
         self.post("ada", "ship \U0001F600 Clap it")
         wait_for(lambda: "[chat] start" in self.wlog(), 10, "start line")
         line = re.search(r"\[chat\] start .* line=(\d+)", self.wlog())[1]
-        wait_for(lambda: re.search(rf"loaded key=emoji:\U0001F600 frames=1 size=\d+x{line}\b", self.wlog()), 10,
-                 f"emoji {line} px tall")
-        time.sleep(0.5)
+        self.wait_painted(lambda l: bool(re.search(rf"loaded key=emoji:\U0001F600 frames=1 size=\d+x{line}\b", l)),
+                          10, f"emoji {line} px tall", after="loaded key=emoji:\U0001F600")
         self.shot(str(Path(tempfile.gettempdir(), "swarm-emoji.png")))
         self.focus()
         self.keys("ctrl+plus")
@@ -4357,15 +4434,14 @@ class TestWindow(unittest.TestCase):
         self.start()
         self.post("ada", "copy these words")
         self.post("bix", "second line")
-        wait_for(lambda: "shown bix:" in self.wlog(), 5, "messages")
+        self.wait_painted("shown bix:", 5, "messages painted")
         self.focus()
-        time.sleep(0.5)
         xenv = dict(os.environ, DISPLAY=self.x.display)
         subprocess.run(["xdotool", "mousemove", "--sync", "5", "20", "mousedown", "1", "mousemove", "--sync", "400",
                         "20", "mousemove", "--sync", "690", "20", "mouseup", "1"], env=xenv, timeout=10)
-        time.sleep(0.3)
+        time.sleep(0.05)
         self.keys("ctrl+c")
-        self.assertIn("ada: copy these words", self.clipboard())
+        self.assertIn("ada: copy these words", self.clipboard("ada: copy these words"))
         self.type("typed after")
         self.sent("typed after", 1)
         subprocess.run(["xdotool", "mousemove", "--sync", "300", "300", "click", "1"], env=xenv, timeout=10)
@@ -4396,7 +4472,7 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.boss_texts(), [want for want, _ in cases])
         self.type("copy box")
         self.keys("ctrl+a", "ctrl+c")
-        self.assertEqual(self.clipboard(), "copy box", "ctrl+c copies the box selection")
+        self.assertEqual(self.clipboard("copy box"), "copy box", "ctrl+c copies the box selection")
         self.assertNotIn("Traceback", self.wlog())
 
     def box(self, name):
@@ -4411,8 +4487,8 @@ class TestWindow(unittest.TestCase):
 
     def test_input_wraps_and_grows_to_a_cap(self):
         self.start()
+        wait_for(lambda: "[chat] ready" in self.wlog(), 10, "ready")
         self.focus()
-        time.sleep(0.5)
         one = len(self.box("one")[1])
         words = " ".join(f"word{i:02}" for i in range(45))
         typed = [words[:70] + " zzend", words[70:] + " qqend", " more words past the cap still scroll into view"]
@@ -4435,8 +4511,7 @@ class TestWindow(unittest.TestCase):
         self.start()
         self.post("ada", "select this whole line of words please")
         self.post("bix", "and this one is not selected")
-        wait_for(lambda: "shown bix:" in self.wlog(), 5, "messages")
-        time.sleep(0.5)
+        self.wait_painted("shown bix:", 5, "messages painted")
         im = self.shot(f"{self.root}/pre.png")
         px = im.load()
         ys = [y for y in range(60) if px[30, y] == (0x19, 0x19, 0x19)]
@@ -4444,7 +4519,7 @@ class TestWindow(unittest.TestCase):
         xenv = dict(os.environ, DISPLAY=self.x.display)
         subprocess.run(["xdotool", "mousemove", "--sync", "5", str(y), "mousedown", "1", "mousemove", "--sync", "400",
                         str(y), "mousemove", "--sync", "690", str(y), "mouseup", "1"], env=xenv, timeout=10)
-        time.sleep(0.4)
+        time.sleep(0.05)
         im = self.shot(str(Path(SHOT).with_name("swarm-select.png")))
         px = im.load()
         sel = [(x, yy) for x in range(im.width) for yy in range(min(ys), max(ys) + 1) if px[x, yy] == (0x50, 0x50, 0x50)]
@@ -4507,7 +4582,7 @@ class TestWindow(unittest.TestCase):
         wait_for(lambda: self.wlog().count("[chat] hover hidden why=leave") >= n, 5, f"hover hidden {n}")
 
     def cursor(self):
-        return [l for l in self.wlog().splitlines() if l.startswith("[chat] cursor ")][-1][len("[chat] cursor "):]
+        return self.wlog().rpartition("[chat] cursor ")[2].split("\n", 1)[0]
 
     def bands(self, im):
         # message rows as (top, bottom, colour) from the left margin, the empty area joins the last
@@ -4536,14 +4611,13 @@ class TestWindow(unittest.TestCase):
         Image.new("RGB", (900, 600), (200, 30, 180)).save(big)
         self.start()
         swarmlib.post("g", "pixel", "the new look", image=str(big))
-        wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
-        time.sleep(0.5)
+        self.wait_painted("[chat] image shown path=", 10, "thumbnail")
         im = self.shot(f"{self.root}/pre.png")
         px = im.load()
         pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
         self.move((min(p[0] for p in pink) + max(p[0] for p in pink)) // 2, min(p[1] for p in pink) + 20)
         wait_for(lambda: f"[chat] hover kind=image path={big} size=800x533" in self.wlog(), 5, "image hover")
-        time.sleep(0.3)
+        wait_for(lambda: "[chat] hover mapped" in self.wlog(), 5, "image hover mapped")
         im = self.shot(str(Path(SHOT).with_name("swarm-hover-image.png")))
         px = im.load()
         wide = [y for y in range(im.height) if sum(px[x, y] == (200, 30, 180) for x in range(im.width)) >= 800]
@@ -4551,7 +4625,7 @@ class TestWindow(unittest.TestCase):
         self.assertIn("[chat] cursor kind=image value=hand2", self.wlog())
         self.away(1)
         wait_for(lambda: self.cursor() == "kind=none value=xterm", 5, "text cursor back")
-        time.sleep(0.3)
+        time.sleep(0.05)
         im = self.shot(f"{self.root}/post.png")
         px = im.load()
         self.assertEqual([y for y in range(0, im.height, 8) if px[600, y] == (200, 30, 180)], [], "frame hidden")
@@ -4564,8 +4638,7 @@ class TestWindow(unittest.TestCase):
         self.start()
         self.resize(600, 700, 200, 30)
         swarmlib.post("g", "pixel", "the new look", image=str(big))
-        wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
-        time.sleep(0.5)
+        self.wait_painted("[chat] image shown path=", 10, "thumbnail")
         im = self.shot(f"{self.root}/pre.png")
         px = im.load()
         pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
@@ -4584,14 +4657,12 @@ class TestWindow(unittest.TestCase):
         self.start()
         self.post("boss", "ship the parser first `lex.py` catJAM")
         self.post("ada", "@zed check this")
-        wait_for(lambda: "shown ada: @zed check this" in self.wlog(), 5, "early mention")
-        time.sleep(0.5)
+        self.wait_painted("shown ada: @zed check this", 5, "early mention")
         early = self.shot(f"{self.root}/early.png")
         self.assertNotIn("colour name=zed", self.wlog())
         self.post("zed", "zed here")
         self.post("ada", "on it @THE_BOSS")
-        wait_for(lambda: "shown ada: on it @THE_BOSS" in self.wlog(), 5, "boss mention")
-        time.sleep(0.5)
+        self.wait_painted("shown ada: on it @THE_BOSS", 5, "boss mention")
         im = self.shot(str(Path(SHOT).with_name("swarm-mention-colour.png")))
         line = [l for l in self.wlog().splitlines() if "colour name=zed" in l][0]
         self.assertIn("mentions=1", line)
@@ -4606,7 +4677,7 @@ class TestWindow(unittest.TestCase):
         self.move(sum(h[0] for h in hits) // len(hits), sum(h[1] for h in hits) // len(hits))
         wait_for(lambda: "[chat] hover kind=mention name=boss reply=THE_BOSS: ship the parser first" in self.wlog(), 5,
                  "mention hover")
-        time.sleep(0.3)
+        wait_for(lambda: "[chat] hover mapped" in self.wlog(), 5, "mention hover mapped")
         im = self.shot(str(Path(SHOT).with_name("swarm-hover-mention.png")))
         px = im.load()
         under = lambda f: [y for x in range(im.width) for y in range(bands[3][1] + 1, im.height) if f(px[x, y])]
@@ -4621,11 +4692,10 @@ class TestWindow(unittest.TestCase):
         self.assertNotIn("-10000", self.wlog())
         self.away(1)
         self.post("cog", "@nobody around?")
-        wait_for(lambda: "shown cog:" in self.wlog(), 5, "row without a reply")
-        time.sleep(0.5)
+        self.wait_painted("shown cog:", 5, "row without a reply")
         im = self.shot(f"{self.root}/nobody.png")
         self.move(*self.last_light(im, self.bands(im)[4]))
-        time.sleep(1)
+        time.sleep(0.15)
         self.assertNotIn("hover kind=mention name=nobody", self.wlog(), "nothing earlier means no frame")
         self.assertEqual(self.cursor(), "kind=none value=xterm", "no hand without a reply")
         self.assertNotIn("Traceback", self.wlog())
@@ -4635,8 +4705,7 @@ class TestWindow(unittest.TestCase):
         self.post("ada", "hello")
         self.post("boss", "keep going")
         self.post("cog", "on it @ada")
-        wait_for(lambda: "shown cog: on it @ada" in self.wlog(), 5, "three rows")
-        time.sleep(0.5)
+        self.wait_painted("shown cog: on it @ada", 5, "three rows")
         im = self.shot(f"{self.root}/names.png")
         line = [l for l in self.wlog().splitlines() if "colour name=ada" in l][0]
         bands, px = self.bands(im), im.load()
@@ -4668,7 +4737,7 @@ class TestWindow(unittest.TestCase):
         x, y = centre(ada)
         subprocess.run(["xdotool", "mousemove", "--sync", str(x + 200), str(y), "mousedown", "1", "mousemove",
                         "--sync", str(x), str(y), "mouseup", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
-        time.sleep(0.3)
+        time.sleep(0.15)
         self.sent("z", 5)
         self.assertEqual(self.wlog().count("[chat] click name="), 3, "own boss line and mentions do nothing")
         self.assertNotIn("Traceback", self.wlog())
@@ -4687,8 +4756,7 @@ class TestWindow(unittest.TestCase):
         (repo / "src" / "wide.py").write_text("wide = '" + "w" * 300 + "'  # far\n")
         subprocess.run(["git", "-C", str(repo), "add", "src/wide.py"], check=True, timeout=10)
         self.post("eve", "and `src/wide.py`")
-        wait_for(lambda: self.wlog().count("[chat] lookup ") >= 5, 10, "lookups")
-        time.sleep(0.5)
+        self.wait_painted(lambda l: l.count("[chat] lookup ") >= 5, 10, "lookups", after="[chat] lookup ")
         im = self.shot(str(Path(SHOT).with_name("swarm-code.png")))
         px, bands = im.load(), self.bands(im)
         self.assertEqual(len(bands), 5, f"five rows, the last joins the empty area {bands}")
@@ -4709,7 +4777,7 @@ class TestWindow(unittest.TestCase):
             self.move(*self.last_light(im, b))
             wait_for(lambda: f"[chat] hover kind=code {line}" in self.wlog(), 5, f"code hover {line}")
             self.assertEqual(self.wlog().count("[chat] cursor kind=code value=hand2"), n, "hand over each ref")
-            time.sleep(0.3)
+            wait_for(lambda n=n: self.wlog().count("[chat] hover mapped") >= n, 5, f"code hover mapped {line}")
             shot = self.shot(str(Path(SHOT).with_name(name)))
             box = [l for l in self.wlog().splitlines() if f"hover kind=code {line}" in l][-1].split(" box=")[1]
             size, x, y = box.split("+")
@@ -4743,7 +4811,8 @@ class TestWindow(unittest.TestCase):
         self.post("ada", "see `src/lex.py`")
         self.post("bix", "and `src/other.py`")
         self.post("cog", f"landed in {head[:9]}")
-        self.click_rows([0, 1, 2], 3)
+        on = cfg.get("click_files", True)
+        self.click_rows([0, 1, 2], 3, opens=3 if on else 0, captured=(captured, 4 if on else 0))
         return repo.resolve(), head, captured.read_text().splitlines() if captured.exists() else []
 
     def fake_opener(self, extra=""):
@@ -4755,9 +4824,8 @@ class TestWindow(unittest.TestCase):
         self.env["SWARM_OPEN"] = str(opener)
         return captured
 
-    def click_rows(self, rows, lookups):
-        wait_for(lambda: self.wlog().count("[chat] lookup ") >= lookups, 10, "lookups")
-        time.sleep(0.5)
+    def click_rows(self, rows, lookups, opens=0, captured=None):
+        self.wait_painted(lambda l: l.count("[chat] lookup ") >= lookups, 10, "lookups", after="[chat] lookup ")
         im = self.shot(f"{self.root}/click.png")
         bands = self.bands(im)
         for row in rows:
@@ -4766,10 +4834,15 @@ class TestWindow(unittest.TestCase):
             wait_for(lambda: self.wlog().count("[chat] hover kind=code ") >= n, 5, f"hover over row {row}")
             hidden = self.wlog().count("[chat] hover hidden why=")
             subprocess.run(["xdotool", "click", "1"], env=dict(os.environ, DISPLAY=self.x.display), timeout=10)
-            time.sleep(0.5)
             self.move(1000, 760)
             wait_for(lambda: self.wlog().count("[chat] hover hidden why=") > hidden, 5, f"hover hidden after row {row}")
-        time.sleep(1)
+        if opens:
+            wait_for(lambda: self.wlog().count("[chat] open kind=") >= opens, 10, "open logs")
+        if captured and captured[1]:
+            path, count = captured
+            wait_for(lambda: path.exists() and len(path.read_text().splitlines()) >= count, 10, "captured opener calls")
+        if not opens and not (captured and captured[1]):
+            time.sleep(0.15)
         self.assertNotIn("Traceback", self.wlog())
 
     def test_click_commit_opens_github_only_once_on_origin(self):
@@ -4788,9 +4861,9 @@ class TestWindow(unittest.TestCase):
         self.start(cwd=repo)
         self.post("ada", f"pushed {pushed[:9]}")
         self.post("bix", f"local {local[:9]}")
-        self.click_rows([0, 1], 2)
+        self.click_rows([0, 1], 2, opens=2, captured=(captured, 2))
         subprocess.run([*git, "remote", "set-url", "origin", "git@gitlab.com:own/proj.git"], check=True, timeout=10)
-        self.click_rows([0], 2)
+        self.click_rows([0], 2, opens=3, captured=(captured, 3))
         room = Path(self.root, "g")
         self.assertEqual(captured.read_text().splitlines(),
                          [f"https://github.com/own/proj/commit/{pushed}", str(room / f"commit-{local[:7]}.patch"),
@@ -4827,8 +4900,8 @@ class TestWindow(unittest.TestCase):
         self.post("ada", "the parser fails in test_click_commit_opens")
         self.post("bix", "the lexer: lex.tokenize and tokenize() but no_such_def")
         self.post("cog", " ".join(f"step_{i}" for i in range(9)))
-        wait_for(lambda: "shown cog:" in self.wlog() and self.wlog().count("[chat] lookup ") >= 10, 10, "lookups")
-        time.sleep(0.5)
+        self.wait_painted(lambda l: "shown cog:" in l and l.count("[chat] lookup ") >= 10,
+                          10, "lookups", after="[chat] lookup ")
         lookups = [l.split(" ms=")[0] for l in self.wlog().splitlines() if l.startswith("[chat] lookup ")]
         self.assertEqual(sorted(lookups), sorted(
             ["[chat] lookup ref=test_click_commit_opens kind=def", "[chat] lookup ref=lex.tokenize kind=def",
@@ -4862,8 +4935,7 @@ class TestWindow(unittest.TestCase):
         self.start(cwd=repo)
         self.post("ada", "see `src/lex.py`")
         self.post("bix", f"landed in {head[:9]}")
-        wait_for(lambda: self.wlog().count("[chat] lookup ") >= 2, 10, "lookups")
-        time.sleep(0.5)
+        self.wait_painted(lambda l: l.count("[chat] lookup ") >= 2, 10, "lookups", after="[chat] lookup ")
         bands = self.bands(self.shot(f"{self.root}/click.png"))
         for n, row in enumerate([0, 1], 1):
             self.move(*self.last_light(self.shot(f"{self.root}/click.png"), bands[row]))
@@ -4886,14 +4958,14 @@ class TestWindow(unittest.TestCase):
         self.post("ada", "filler one")
         self.post("bix", "filler two")
         self.post("cog", "see `src/tall.py:15`")
-        wait_for(lambda: "shown cog:" in self.wlog() and "[chat] lookup ref=src/tall.py:15" in self.wlog(), 10, "ref row")
-        time.sleep(0.5)
+        self.wait_painted(("shown cog:", "[chat] lookup ref=src/tall.py:15"), 10, "ref row")
         im = self.shot(f"{self.root}/short.png")
         x, y = self.last_light(im, self.bands(im)[-1])
         self.assertTrue(250 + 60 < y < 250 + 200, f"ref at mid height {x},{y}")
         self.move(x, y)
         wait_for(lambda: "[chat] hover kind=code ref=src/tall.py:15" in self.wlog(), 5, "code hover")
-        time.sleep(1)
+        wait_for(lambda: "[chat] hover mapped" in self.wlog(), 5, "code hover mapped")
+        time.sleep(0.15)
         tail = self.wlog().split("[chat] hover kind=code ref=src/tall.py:15", 1)[1]
         box = tail.splitlines()[0].split(" box=")[1]
         size, bx, by = box.split("+")
@@ -4912,8 +4984,7 @@ class TestWindow(unittest.TestCase):
         self.fake_opener(f"echo visible=$(timeout 5 xdotool search --onlyvisible --name '^swarm hover$' | wc -l) >> {seen}")
         self.start()
         swarmlib.post("g", "pixel", "the new look", image=str(big))
-        wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
-        time.sleep(0.5)
+        self.wait_painted("[chat] image shown path=", 10, "thumbnail")
         im = self.shot(f"{self.root}/pre.png")
         px = im.load()
         pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
@@ -4935,8 +5006,7 @@ class TestWindow(unittest.TestCase):
         for i in range(20):
             self.post("ada", f"filler {i}")
         self.post("bix", "the lexer moved, see `src/lex.py:20`")
-        wait_for(lambda: "shown bix:" in self.wlog() and "[chat] lookup ref=src/lex.py:20" in self.wlog(), 10, "ref row")
-        time.sleep(0.5)
+        self.wait_painted(("shown bix:", "[chat] lookup ref=src/lex.py:20"), 10, "ref row")
         geo = subprocess.run(["xdotool", "getwindowgeometry", "--shell", wid], env=env, capture_output=True, text=True,
                              timeout=10).stdout
         g = dict(l.split("=") for l in geo.split())
@@ -4947,7 +5017,7 @@ class TestWindow(unittest.TestCase):
         self.assertGreater(y, wy + wh - 140, f"ref sits near the bottom edge of {ww}x{wh}+{wx}+{wy}")
         self.move(x, y)
         wait_for(lambda: "[chat] hover kind=code ref=src/lex.py:20" in self.wlog(), 5, "code hover")
-        time.sleep(0.3)
+        wait_for(lambda: "[chat] hover mapped" in self.wlog(), 5, "code hover mapped")
         self.shot(str(Path(SHOT).with_name("swarm-hover-edge.png")))
         box = [l for l in self.wlog().splitlines() if "hover kind=code ref=src/lex.py:20" in l][-1].split(" box=")[1]
         size, bx, by = box.split("+")
@@ -4964,8 +5034,7 @@ class TestWindow(unittest.TestCase):
         self.post("ada", 'run `swarm post --room r --as x "hi"`')
         self.post("bix", "then `git show --stat HEAD~1`")
         self.post("cog", "see `tokenize` and `src/lex.py`")
-        wait_for(lambda: "shown cog:" in self.wlog(), 10, "rows")
-        time.sleep(0.5)
+        self.wait_painted("shown cog:", 10, "rows")
         im = self.shot(str(Path(SHOT).with_name("swarm-command-chips.png")))
         px, bands = im.load(), self.bands(im)
         rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
@@ -4995,8 +5064,7 @@ class TestWindow(unittest.TestCase):
         self.post("cog", "check ``a `b` c`` and `src/lex.py:20`")
         self.post("dee", "```class Foo: return True```")
         self.post("eve", "visit https://x.org/a.py today")
-        wait_for(lambda: "shown eve:" in self.wlog(), 10, "rows")
-        time.sleep(0.5)
+        self.wait_painted("shown eve:", 10, "rows")
         im = self.shot(str(Path(SHOT).with_name("swarm-syntax-chips.png")))
         px, bands = im.load(), self.bands(im)
         count = lambda b, colour, tol=12: sum(near(px[x, y], colour, tol)
@@ -5015,8 +5083,7 @@ class TestWindow(unittest.TestCase):
         import chat
         self.start()
         self.post("ada", "try `--resume` next")
-        wait_for(lambda: "shown ada: try `--resume` next" in self.wlog(), 5, "chip row")
-        time.sleep(0.5)
+        self.wait_painted("shown ada: try `--resume` next", 5, "chip row")
         im = self.shot(str(Path(SHOT).with_name("swarm-chip.png")))
         px, band = im.load(), self.bands(im)[0]
         code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
@@ -5043,8 +5110,7 @@ class TestWindow(unittest.TestCase):
         self.post("ada", "on it @THE_BOSS")
         self.post("bix", "look at `src/lex.py:20`")
         swarmlib.post("g", "pixel", "", image=str(big))
-        wait_for(lambda: "[chat] image shown path=" in self.wlog(), 10, "thumbnail")
-        time.sleep(0.5)
+        self.wait_painted("[chat] image shown path=", 10, "thumbnail")
         im = self.shot(str(Path(SHOT).with_name("swarm-hover-off.png")))
         px, bands = im.load(), self.bands(im)
         code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
@@ -5054,12 +5120,12 @@ class TestWindow(unittest.TestCase):
         gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
         for xy in (gold[len(gold) // 2], self.last_light(im, bands[2]), pink[len(pink) // 2]):
             self.move(*xy)
-            time.sleep(0.8)
+            time.sleep(0.15)
         self.assertNotIn("[chat] hover kind", self.wlog())
         self.assertNotIn("[chat] lookup", self.wlog())
         self.assertNotIn("Traceback", self.wlog())
 
-    def test_each_hover_setting_turns_off_only_its_hover(self):
+    def check_hover_setting(self, key):
         import chat
         from PIL import Image
         big = Path(self.root, "big.png")
@@ -5069,34 +5135,49 @@ class TestWindow(unittest.TestCase):
         code_repo(repo)
         code_fg = tuple(int(chat.CODE[i:i + 2], 16) for i in (1, 3, 5))
         kinds = {"mention_hover": "mention", "code_hover": "code", "image_hover": "image"}
-        for key in [None, *kinds]:
-            Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({key: False} if key else {}))
-            start = len(self.wlog()) if Path(self.root, "g", "window.log").exists() else 0
-            self.start(cwd=repo)
-            if not start:
-                self.post("boss", "ship it")
-                self.post("ada", "on it @THE_BOSS")
-                self.post("bix", "look at `src/lex.py:20`")
-                swarmlib.post("g", "pixel", "", image=str(big))
-            wait_for(lambda: "[chat] image shown path=" in self.wlog()[start:], 10, "thumbnail")
-            wait_for(lambda: key == "code_hover" or "[chat] lookup ref=src/lex.py:20" in self.wlog()[start:], 10, "lookup")
-            time.sleep(0.5)
-            im = self.shot(f"{self.root}/off.png")
-            px, bands = im.load(), self.bands(im)
-            centre = lambda pts: (sum(p[0] for p in pts) // len(pts), sum(p[1] for p in pts) // len(pts))
-            gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
-            chip = [(x, y) for x in range(150, 700) for y in range(*bands[2][:2]) if px[x, y] == code_fg]
-            pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
-            for n, pts in enumerate((gold, chip, pink), 1):
-                self.move(*centre(pts))
-                time.sleep(0.8)
-                self.move(1000, 760)
-                time.sleep(0.2)
-            shown = {k for k in kinds.values() if f"[chat] hover kind={k} " in self.wlog()[start:]}
-            self.assertEqual(shown, set(kinds.values()) - {kinds.get(key)}, f"{key} false hides only its own hover")
-            self.assertNotIn("Traceback", self.wlog())
-            run("stop", "--room", "g", env=self.env)
-            wait_for(lambda: not pgid_alive(self.pgid), 10, "window exit")
+        Path(self.env["SWARM_CONFIG"]).write_text(json.dumps({key: False} if key else {}))
+        self.start(cwd=repo)
+        self.post("boss", "ship it")
+        self.post("ada", "on it @THE_BOSS")
+        self.post("bix", "look at `src/lex.py:20`")
+        swarmlib.post("g", "pixel", "", image=str(big))
+        need = ["[chat] image shown path="]
+        if key != "code_hover":
+            need.append("[chat] lookup ref=src/lex.py:20")
+        self.wait_painted(need, 10, "rows and lookups")
+        im = self.shot(f"{self.root}/off.png")
+        px, bands = im.load(), self.bands(im)
+        centre = lambda pts: (sum(p[0] for p in pts) // len(pts), sum(p[1] for p in pts) // len(pts))
+        gold = [(x, y) for x in range(150, 700) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
+        chip = [(x, y) for x in range(150, 700) for y in range(*bands[2][:2]) if px[x, y] == code_fg]
+        pink = [(x, y) for x in range(0, im.width, 4) for y in range(0, im.height, 4) if px[x, y] == (200, 30, 180)]
+        for kind, pts in (("mention", gold), ("code", chip), ("image", pink)):
+            n = self.wlog().count(f"[chat] hover kind={kind} ") + 1
+            x, y = centre(pts)
+            self.move(x, min(py for _, py in pts) + 20 if kind == "image" else y)
+            if kind == kinds.get(key):
+                time.sleep(0.15)
+            else:
+                wait_for(lambda k=kind, n=n: self.wlog().count(f"[chat] hover kind={k} ") >= n, 5, f"{kind} hover")
+            hidden = self.wlog().count("[chat] hover hidden why=")
+            self.move(1000, 760)
+            if kind != kinds.get(key):
+                wait_for(lambda h=hidden: self.wlog().count("[chat] hover hidden why=") > h, 5, f"{kind} leave")
+        shown = {k for k in kinds.values() if f"[chat] hover kind={k} " in self.wlog()}
+        self.assertEqual(shown, set(kinds.values()) - {kinds.get(key)}, f"{key} false hides only its own hover")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_hover_setting_default_shows_all_hovers(self):
+        self.check_hover_setting(None)
+
+    def test_hover_setting_mention_off_hides_only_mention(self):
+        self.check_hover_setting("mention_hover")
+
+    def test_hover_setting_code_off_hides_only_code(self):
+        self.check_hover_setting("code_hover")
+
+    def test_hover_setting_image_off_hides_only_image(self):
+        self.check_hover_setting("image_hover")
 
     def shown_times(self, names, secs):
         # when each sender's line first shows, polled from the log
@@ -5110,6 +5191,8 @@ class TestWindow(unittest.TestCase):
         return seen
 
     def test_agent_lines_trickle_in_order(self):
+        self.env.pop("SWARM_POLL_MS", None)
+        self.env.pop("SWARM_HOVER_MS", None)
         self.env["SWARM_DELAY_SEED"] = "7"
         Path(self.root, "g").mkdir()
         Path(self.root, "g", "chat.jsonl").write_text("")
@@ -5141,20 +5224,21 @@ class TestWindow(unittest.TestCase):
         self.assertNotIn("Traceback", self.wlog())
 
     def test_mention_hover_fits_a_narrow_window(self):
+        self.env.pop("SWARM_POLL_MS", None)
+        self.env.pop("SWARM_HOVER_MS", None)
         self.start()
         wid = window_ids(self.x.display, "swarm: g")[0]
         subprocess.run(["xdotool", "windowsize", "--sync", wid, "600", "500"], env=dict(os.environ, DISPLAY=self.x.display),
                        timeout=10)
         self.post("boss", "ship the parser first and then " + "make it fast and keep it small " * 4)
         self.post("ada", "on it @THE_BOSS")
-        wait_for(lambda: "shown ada: on it @THE_BOSS" in self.wlog(), 5, "mention row")
-        time.sleep(0.5)
+        self.wait_painted("shown ada: on it @THE_BOSS", 5, "mention row")
         im = self.shot(f"{self.root}/narrow.png")
         px, bands = im.load(), self.bands(im)
         gold = [(x, y) for x in range(150, 600) for y in range(*bands[1][:2]) if px[x, y] == (0xff, 0xd7, 0x5f)]
         self.move(sum(g[0] for g in gold) // len(gold), sum(g[1] for g in gold) // len(gold))
         wait_for(lambda: "[chat] hover kind=mention" in self.wlog(), 5, "mention hover")
-        time.sleep(0.3)
+        wait_for(lambda: "[chat] hover mapped" in self.wlog(), 5, "mention hover mapped")
         self.shot(str(Path(SHOT).with_name("swarm-hover-mention-narrow.png")))
         box = [l for l in self.wlog().splitlines() if "[chat] hover kind=mention" in l][-1].split(" box=")[1]
         self.assertLessEqual(int(box.split("x")[0]), 600 - 2 * 8, f"no wider than the chat text {box}")
@@ -5179,5 +5263,362 @@ class TestWindow(unittest.TestCase):
         return out
 
 
+SLOW_CLASSES = frozenset({
+    "TestWindow", "TestWindowLife", "TestPortal", "TestChoiceDialog", "TestNamedBossWindow",
+    "TestBrowseOwnBadge", "TestBadgeChoiceDialog", "TestOptionsLayout", "TestOptionsPlace", "TestRealOpen",
+})
+
+FAST_UNIT_CLASSES = frozenset({
+    "TestHover", "TestEmotes", "TestSettings", "TestBadges", "TestCommand", "TestDesktopEntry",
+    "TestEmotesCli", "TestChatSyntax", "TestAtHits", "TestDelay", "TestNameFont", "TestClock",
+    "TestSpin", "TestReloadOrder",
+})
+
+PRIORITY_TESTS = {
+    "TestPortal.test_browse_picks_the_avatar_in_the_portal_file_chooser": (0, 0),
+    "TestWindow.test_reload_keeps_the_max_hours_deadline": (1, 0),
+    "TestWindow.test_code_style_and_hover": (1, 2),
+    "TestWindow.test_sticks_to_bottom_and_wheel_scrolls": (1, 3),
+    "TestWindow.test_gif_posts_animate": (1, 4),
+    "TestWindow.test_hot_reload_keeps_pid_geometry_history": (1, 5),
+    "TestWindow.test_options_dialog": (1, 6),
+    "TestWindow.test_agent_lines_trickle_in_order": (1, 7),
+    "TestCli.test_wait_returns_at_once_while_a_boss_line_has_no_reply": (6, 0),
+    "TestCli.test_watch_wakes_when_an_owner_crosses_the_limit": (6, 1),
+    "TestCli.test_named_boss_reply_gate": (6, 2),
+    "TestCli.test_read_wait_bounded": (6, 3),
+    "TestUpdate.test_update_replaces_files_while_a_swarm_command_runs": (6, 4),
+}
+
+CLASS_PRIORITY = {
+    "TestWindow": 2,
+    "TestPortal": 3,
+    "TestWindowLife": 4,
+    "TestOptionsLayout": 5,
+    "TestOptionsPlace": 5,
+    "TestBrowseOwnBadge": 5,
+    "TestBadgeChoiceDialog": 5,
+    "TestChoiceDialog": 5,
+    "TestNamedBossWindow": 5,
+    "TestCli": 7,
+    "TestUpdate": 7,
+    "TestRealOpen": 7,
+    "TestProtocol": 8,
+    "TestMacOS": 8,
+}
+
+
+class _WorkerResult(unittest.TestResult):
+    def __init__(self, stream=None, descriptions=True, verbosity=0):
+        super().__init__(stream, descriptions, verbosity)
+        self.records = []
+        self._started = 0.0
+
+    def startTest(self, test):
+        super().startTest(test)
+        self._started = time.monotonic()
+
+    def _rec(self, test, status, detail=""):
+        self.records.append((test.id(), status, detail, round(time.monotonic() - self._started, 4)))
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self._rec(test, "ok")
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self._rec(test, "FAIL", self.failures[-1][1])
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self._rec(test, "ERROR", self.errors[-1][1])
+
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        self._rec(test, "skipped", reason)
+
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, err)
+        self._rec(test, "expected_failure")
+
+    def addUnexpectedSuccess(self, test):
+        super().addUnexpectedSuccess(test)
+        self._rec(test, "unexpected_success")
+
+
+def _iter_cases(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _iter_cases(item)
+        else:
+            yield item
+
+
+def _load_suite(names, patterns, fast):
+    loader = unittest.defaultTestLoader
+    if patterns:
+        loader.testNamePatterns = [p if ("*" in p or "?" in p) else f"*{p}*" for p in patterns]
+    mod = sys.modules[__name__]
+    clean = [n.removeprefix(f"{__name__}.") for n in names]
+    loaded = loader.loadTestsFromNames(clean, module=mod) if clean else loader.loadTestsFromModule(mod)
+    if loader.errors:
+        for err in loader.errors:
+            print(err, file=sys.stderr)
+        raise SystemExit(1)
+    cases = list(_iter_cases(loaded))
+    if fast:
+        cases = [c for c in cases if c.__class__.__name__ not in SLOW_CLASSES]
+    return cases
+
+
+def _work_items(cases):
+    prefix = f"{__name__}."
+    fast_batches = {}
+    items = []
+    for case in cases:
+        cls_name = case.__class__.__name__
+        short_id = case.id().removeprefix(prefix)
+        if cls_name in FAST_UNIT_CLASSES:
+            fast_batches.setdefault(cls_name, []).append(short_id)
+        else:
+            prio = PRIORITY_TESTS.get(short_id, (CLASS_PRIORITY.get(cls_name, 8), 0))
+            items.append(((*prio, short_id), [short_id]))
+    for cls_name, batch in fast_batches.items():
+        items.append(((9, -len(batch), cls_name), batch))
+    items.sort(key=lambda entry: entry[0])
+    return [batch for _, batch in items]
+
+
+def _terminate_worker(proc):
+    if proc.poll() is not None:
+        return
+    if swarmlib.WINDOWS:
+        proc.terminate()
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        if swarmlib.WINDOWS:
+            proc.kill()
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        proc.wait(timeout=3)
+
+
+def _run_worker(cases, args):
+    suite = unittest.TestSuite(cases)
+    runner = unittest.TextTestRunner(stream=io.StringIO(), resultclass=_WorkerResult, verbosity=0,
+                                     failfast=args.failfast, buffer=args.buffer)
+    result = runner.run(suite)
+    payload = {
+        "tests_run": result.testsRun,
+        "records": result.records,
+        "failures": [[t.id(), tb] for t, tb in result.failures],
+        "errors": [[t.id(), tb] for t, tb in result.errors],
+        "skipped": [[t.id(), reason] for t, reason in result.skipped],
+        "expected_failures": [[t.id(), tb] for t, tb in result.expectedFailures],
+        "unexpected_successes": [t.id() for t in result.unexpectedSuccesses],
+    }
+    Path(args.worker_report).write_text(json.dumps(payload), encoding="utf-8")
+    return 0 if result.wasSuccessful() else 1
+
+
+def _run_serial(cases, verbosity, failfast, buffer):
+    suite = unittest.TestSuite(cases)
+    result = unittest.TextTestRunner(verbosity=verbosity, failfast=failfast, buffer=buffer).run(suite)
+    return 0 if result.wasSuccessful() else 1
+
+
+def _emit_record(rec, verbosity):
+    test_id, status, detail, _ = rec
+    if verbosity >= 2:
+        short_name = test_id.rsplit(".", 1)[-1]
+        if status == "skipped":
+            label = f"skipped {detail!r}"
+        elif status == "expected_failure":
+            label = "expected failure"
+        elif status == "unexpected_success":
+            label = "unexpected success"
+        else:
+            label = status
+        print(f"{short_name} ({test_id}) ... {label}", file=sys.stderr, flush=True)
+    elif verbosity == 1:
+        ch = {"ok": ".", "skipped": "s", "FAIL": "F", "ERROR": "E",
+              "expected_failure": "x", "unexpected_success": "u"}[status]
+        sys.stderr.write(ch)
+        sys.stderr.flush()
+
+
+def _run_parallel(items, jobs, verbosity, failfast, buffer):
+    queue = list(items)
+    running = []
+    total_run = 0
+    failures = []
+    errors = []
+    skipped = 0
+    expected_failures = 0
+    unexpected_successes = []
+    stopping = False
+    t0 = time.monotonic()
+    script = str(Path(__file__).resolve())
+    prev_term = None
+
+    def _on_term(signum, frame):
+        raise KeyboardInterrupt
+
+    if not swarmlib.WINDOWS:
+        prev_term = signal.signal(signal.SIGTERM, _on_term)
+
+    try:
+        while queue or running:
+            while not stopping and queue and len(running) < jobs:
+                batch = queue.pop(0)
+                shot_dir = Path(tempfile.mkdtemp(prefix="swarm-shot-"))
+                report_path = shot_dir / "report.json"
+                log_path = shot_dir / "worker.log"
+                env = dict(os.environ, SWARM_SHOT=str(shot_dir / "swarm-chat.png"))
+                cmd = [sys.executable, script, "--serial", "--worker-report", str(report_path)]
+                if failfast:
+                    cmd.append("-f")
+                if buffer:
+                    cmd.append("-b")
+                cmd.extend(batch)
+                log_f = open(log_path, "w+b")
+                preexec = functools.partial(_pdeathsig, os.getpid()) if sys.platform == "linux" else None
+                proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log_f, stderr=subprocess.STDOUT,
+                                        env=env, start_new_session=not swarmlib.WINDOWS, preexec_fn=preexec)
+                running.append((proc, batch, shot_dir, report_path, log_path, log_f, time.monotonic() + 120))
+
+            progressed = False
+            still_running = []
+            for entry in running:
+                proc, batch, shot_dir, report_path, log_path, log_f, deadline = entry
+                timed_out = proc.poll() is None and time.monotonic() >= deadline
+                if timed_out:
+                    _terminate_worker(proc)
+                rc = proc.poll()
+                if rc is None:
+                    still_running.append(entry)
+                    continue
+                progressed = True
+                log_f.close()
+                log_text = log_path.read_text(encoding="utf-8", errors="replace").strip() if log_path.exists() else ""
+                try:
+                    data = json.loads(report_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    data = None
+                if data and not timed_out and rc == int(bool(data["failures"] or data["errors"] or data["unexpected_successes"])):
+                    total_run += data["tests_run"]
+                    skipped += len(data["skipped"])
+                    expected_failures += len(data["expected_failures"])
+                    unexpected_successes.extend(data["unexpected_successes"])
+                    for rec in data["records"]:
+                        _emit_record(rec, verbosity)
+                    for label, tb in data["failures"]:
+                        if log_text and not buffer:
+                            tb = f"{tb.rstrip()}\n[worker output]\n{log_text[-2000:]}\n"
+                        failures.append(("FAIL", label, tb))
+                    for label, tb in data["errors"]:
+                        if log_text and not buffer:
+                            tb = f"{tb.rstrip()}\n[worker output]\n{log_text[-2000:]}\n"
+                        errors.append(("ERROR", label, tb))
+                else:
+                    label = ", ".join(batch)
+                    tb = f"Worker exited with code {rc}\n{log_text[-3000:]}\n"
+                    if timed_out:
+                        tb = "Worker exceeded 120 seconds\n" + tb
+                    _emit_record((label, "ERROR", tb, 0.0), verbosity)
+                    errors.append(("ERROR", label, tb))
+                for shot in shot_dir.glob("*.png"):
+                    target = Path(SHOT) if shot.name == "swarm-chat.png" else Path(SHOT).with_name(shot.name)
+                    shutil.copyfile(shot, target)
+                shutil.rmtree(shot_dir, ignore_errors=True)
+                if failfast and (failures or errors or unexpected_successes):
+                    stopping = True
+            running = still_running
+            if stopping:
+                queue.clear()
+            if running and not progressed:
+                time.sleep(0.02)
+    finally:
+        if prev_term is not None:
+            signal.signal(signal.SIGTERM, prev_term)
+        for proc, _, shot_dir, _, _, log_f, _ in running:
+            _terminate_worker(proc)
+            log_f.close()
+            shutil.rmtree(shot_dir, ignore_errors=True)
+
+    elapsed = time.monotonic() - t0
+    if verbosity == 1 and total_run:
+        print(file=sys.stderr)
+    for kind, label, tb in failures + errors:
+        print("=" * 70, file=sys.stderr)
+        print(f"{kind}: {label}", file=sys.stderr)
+        print("-" * 70, file=sys.stderr)
+        print(tb.rstrip(), file=sys.stderr)
+    for test_id in unexpected_successes:
+        print("=" * 70, file=sys.stderr)
+        print(f"FAIL: {test_id} (unexpected success)", file=sys.stderr)
+    print("-" * 70, file=sys.stderr)
+    noun = "test" if total_run == 1 else "tests"
+    print(f"Ran {total_run} {noun} in {elapsed:.3f}s", file=sys.stderr)
+    print(file=sys.stderr)
+    ok = not failures and not errors and not unexpected_successes
+    info = []
+    if failures:
+        info.append(f"failures={len(failures)}")
+    if errors:
+        info.append(f"errors={len(errors)}")
+    if skipped:
+        info.append(f"skipped={skipped}")
+    if expected_failures:
+        info.append(f"expected failures={expected_failures}")
+    if unexpected_successes:
+        info.append(f"unexpected successes={len(unexpected_successes)}")
+    status = "OK" if ok else "FAILED"
+    suffix = f" ({', '.join(info)})" if info else ""
+    print(f"{status}{suffix}", file=sys.stderr)
+    return 0 if ok else 1
+
+
+def _default_jobs():
+    if swarmlib.WINDOWS or swarmlib.MACOS:
+        return 1
+    return min(os.cpu_count() or 2, 2)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run the swarm-chat test suite.")
+    parser.add_argument("-j", "--jobs", type=int, default=None, help="parallel worker count")
+    parser.add_argument("--serial", action="store_true", help="run serially in-process")
+    parser.add_argument("--fast", action="store_true", help="skip slow GUI and desktop-opener tests")
+    parser.add_argument("-v", "--verbose", action="count", default=0, help="verbose output")
+    parser.add_argument("-q", "--quiet", action="store_true", help="quiet output")
+    parser.add_argument("-f", "--failfast", action="store_true", help="stop on first failure")
+    parser.add_argument("-b", "--buffer", action="store_true", help="buffer stdout and stderr")
+    parser.add_argument("-k", action="append", default=[], help="filter tests by pattern")
+    parser.add_argument("--worker-report", help=argparse.SUPPRESS)
+    parser.add_argument("tests", nargs="*", help="optional test classes or methods")
+    args = parser.parse_intermixed_args(argv)
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be >= 1")
+    verbosity = 0 if args.quiet else (2 if args.verbose else 1)
+    cases = _load_suite(args.tests, args.k, args.fast)
+    if args.worker_report:
+        return _run_worker(cases, args)
+    jobs = 1 if args.serial else (args.jobs if args.jobs is not None else _default_jobs())
+    items = _work_items(cases)
+    if jobs <= 1 or len(items) <= 1:
+        return _run_serial(cases, verbosity, args.failfast, args.buffer)
+    return _run_parallel(items, min(jobs, len(items)), verbosity, args.failfast, args.buffer)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(main())
