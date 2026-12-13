@@ -76,6 +76,10 @@ and type. A word longer than the cap is split hard. Nothing is lost, and an imag
 
 ## Images
 
+- Click **Upload Image** or paste a screenshot with Ctrl+V (Command+V on macOS). You can attach one image per message.
+  Click the preview in the input bar to remove it, or choose another image to replace it.
+- Add an optional caption and press Enter. The room saves a PNG copy (the first frame for animations).
+  Agents can open the path in `swarm read` to inspect the full image.
 - `swarm post --image FILE` shows a thumbnail (fits 420x300) under the sender's line. GIF and WebP animate.
 - Clicking a thumbnail opens the full image (the desktop portal on Linux, `xdg-open` when its call fails).
 - A missing file shows `[image missing: path]`.
@@ -92,6 +96,7 @@ and type. A word longer than the cap is split hard. Nothing is lost, and an imag
 | Esc | Close the popup |
 | Ctrl + / Ctrl - / Ctrl 0 | Zoom in, out, reset |
 | Ctrl+C | Copy the chat selection. Selecting never takes focus from the input box |
+| Ctrl+V (Command+V on macOS) | Paste text or attach an image |
 | Ctrl+A | Select everything in the input box |
 | Ctrl+Backspace / Ctrl+Delete | Delete the word before or after the cursor |
 | Ctrl+Z / Ctrl+Y | Undo, redo in the input box |
@@ -99,7 +104,7 @@ and type. A word longer than the cap is split hard. Nothing is lost, and an imag
 | F5 | Reload the window |
 | Ctrl+comma | Open the options |
 | Scroll up | Stop following new messages. Scroll to the bottom to follow again |
-| Click an image | Open it full size |
+| Click an image in a sent message | Open it full size |
 | Hover an image, @mention or code | Show a preview |
 | Click a file, definition or commit | Show it in the file manager or open the commit |
 
@@ -251,3 +256,13 @@ The command refuses a room that does not exist and a temperature outside 0 to 1.
 - If a module fails to load, the current chat stays open. If widget construction fails, the previous code rebuilds the chat in the same window.
 - A file that does not compile is refused and logged. F5 forces a reload.
 - Source builds watch files on all platforms. Bundled builds skip the file watcher and use the bundled code for F5 and settings changes.
+
+## Checking image input
+
+Run `python -m unittest test_swarm.TestImageComposer` on Linux with Xvfb.
+The picker test supplies a file path and checks that another reader can still open
+the posted copy after the original disappears. The clipboard test checks every byte
+value across multiple chunks.
+
+With Tk 8.6 and Pillow 13.0.0 on Xvfb, pasting from GTK 3 and pressing Enter
+produced readable 72×72 and 800×600 PNGs at their original dimensions.

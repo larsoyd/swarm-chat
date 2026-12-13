@@ -141,6 +141,9 @@ on Windows `%APPDATA%\swarm-chat\settings.json`), page Agents:
   local and cached images. Uncached codes stay text.
 - Image posts show as a thumbnail (fits 420x300) under the sender's line. Clicking opens the full image with
   xdg-open. A missing file shows `[image missing: path]`.
+- THE_BOSS can attach one image with **Upload Image** or Ctrl+V (Command+V on macOS), click the attachment to remove it, or press Enter
+  to send it with an optional caption. For analysis, open the PNG path from `read`. The room stores a copy
+  of the first frame for animated images.
 - Hovers: an image shows full size (up to `image_hover_max` px), an @mention shows the message it replies to, and
   `code`, file names (`chat.py:412`) or commit hashes show file lines, the commit or the `def`/`class` line from the
   git top level of the dir `start` ran in. Bare snake_case, `name()` or `a.b.c` names in plain text link to their

@@ -44,10 +44,13 @@ KEYWORDS = ("and as assert async await break case catch class const continue def
             "extends false False finally fn for from func function if impl import in is lambda let match mut None "
             "nonlocal not null or pass pub raise return self static struct switch this throw true True try type use "
             "var while with yield").split()
+APPLE_KEYWORDS = r"set(?= (?:the )?[\w ]+ to \()|on(?= run \w+)"
 SYNTAX = re.compile(r"(?P<com>#.*|//.*)|(?P<str>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')"
-                    r"|(?:" + "|".join(rf"(?<=\b{w} )" for w in ("def", "class", "func", "fn", "struct")) +
-                    r")(?P<name>[A-Za-z_]\w*)"
-                    r"|(?P<num>\b\d+(?:\.\d+)?\b)|(?P<kw>\b(?:" + "|".join(KEYWORDS) + r")\b)")
+                    r"|(?P<name>\$[A-Za-z_]\w*(?::\w+)?|\[\w+(?:\.\w+)*\](?=::)|"
+                    r"(?:(?<=::)|" + "|".join(rf"(?<=\b{w} )" for w in ("def", "class", "func", "fn", "struct")) +
+                    r")[A-Za-z_]\w*)"
+                    r"|(?P<num>\b\d+(?:\.\d+)?\b)"
+                    r"|(?P<kw>\b(?:" + APPLE_KEYWORDS + "|" + "|".join(KEYWORDS) + r")\b)")
 
 
 def file_ref(m):
@@ -149,7 +152,7 @@ NON_SHELL_KW = frozenset(KEYWORDS) - {"export", "type"}
 
 def shell(code):
     # a chip that reads as a command line, as (piece, kind), None for a single word, a ref or other code
-    if "\n" in code:
+    if "\n" in code or code.startswith("on run "):
         return None
     words = WORD.findall(code)
     bare = re.sub(QUOTED, "", code)

@@ -1967,6 +1967,112 @@ class TestChoiceDialog(unittest.TestCase):
         self.assertEqual((got["bg"], got["menu_bg"], got["relief"]), (chat.INPUT, chat.INPUT, "flat"))
 
 
+IMAGE_COMPOSER = """\
+import argparse, json, sys
+from pathlib import Path
+from PIL import Image
+import chat
+d = Path(sys.argv[1])
+d.mkdir()
+(d / "chat.jsonl").touch()
+c = chat.Chat(argparse.Namespace(dir=str(d), room="g", font_size=16, geometry=None, pin=False, max_hours=0.01, poll_ms=300))
+c.tk.update()
+c.entry.focus_force()
+c.tk.update()
+source = d.parent / "picked.png"
+Image.new("RGB", (711, 402), "red").save(source)
+chat.filedialog.askopenfilename = lambda **kw: str(source)
+c.entry.insert("end", "check this")
+upload = next(w for w in c.box.master.winfo_children()
+              if w.winfo_class() == "Button" and w["text"] == "Upload Image")
+upload.invoke()
+chat.filedialog.askopenfilename = lambda **kw: ""
+upload.invoke()
+source.unlink()
+c.entry.event_generate("<Return>")
+paste = sys.argv[2]
+if paste == "<<Paste>>":
+    chat.clipboard_image = lambda root: d.parent / "screenshot.png"
+c.entry.event_generate(paste)
+c.tk.update_idletasks()
+assert c.attachment.winfo_ismapped() and c.attachment["image"], "missing preview"
+c.attachment.invoke()
+c.tk.update_idletasks()
+assert not c.attachment.winfo_ismapped(), "preview still visible"
+c.entry.event_generate("<Return>")
+c.entry.event_generate(paste)
+before = len(chat.lib.read_new("g", "early"))
+c.entry.event_generate("<Return>")
+c.entry.insert("end", "next")
+c.entry.event_generate("<Return>")
+print(json.dumps([before, chat.lib.read_new("g", "reviewer")]))
+c.tk.destroy()
+"""
+
+
+def seed_image_clipboard(path):
+    if swarmlib.MACOS:
+        script = """on run argv
+            set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)
+        end run"""
+        subprocess.run(["osascript", "-", str(path)], input=script, text=True, check=True, timeout=15)
+        return "<Command-v>"
+    if swarmlib.WINDOWS:
+        script = """
+            $ErrorActionPreference = 'Stop'
+            Add-Type -AssemblyName System.Windows.Forms
+            $image = [System.Drawing.Image]::FromFile($env:SWARM_PNG)
+            try { [System.Windows.Forms.Clipboard]::SetImage($image) } finally { $image.Dispose() }
+        """
+        subprocess.run(["powershell.exe", "-NoProfile", "-STA", "-Command", script],
+                       env=dict(os.environ, SWARM_PNG=str(path)), check=True, timeout=15)
+        return "<Control-v>"
+    raise RuntimeError("Native clipboard probe requires macOS or Windows")
+
+
+class TestImageComposer(unittest.TestCase):
+    @unittest.skipIf(swarmlib.WINDOWS or swarmlib.MACOS, "Tk on X11")
+    def test_paste_tk_hex_png_across_chunks(self):
+        import chat
+        from PIL import Image
+        original = Image.frombytes("L", (256, 256), bytes(range(256)) * 256)
+        data = io.BytesIO()
+        original.save(data, "PNG", compress_level=0)
+        formats = {"TARGETS": "UTF8_STRING image/png", "image/png": " ".join(map(hex, data.getvalue()))}
+        root = types.SimpleNamespace(clipboard_get=lambda type: formats[type])
+        with chat.clipboard_image(root) as pasted:
+            self.assertEqual(pasted.size, original.size)
+            self.assertEqual(pasted.tobytes(), original.tobytes())
+
+    def test_picker_and_paste_send_only_on_enter(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory(prefix="swarm-input-") as root, gui_display() as display:
+            room = Path(root, "g")
+            screenshot = Image.new("RGB", (729, 413), "blue")
+            screenshot.paste("orange", (3, 9, 210, 130))
+            fixture = Path(root, "screenshot.png")
+            screenshot.save(fixture)
+            paste = "<<Paste>>"
+            if os.environ.get("SWARM_TEST_NATIVE_CLIPBOARD") == "1":
+                paste = seed_image_clipboard(fixture)
+                fixture.unlink()
+                print(f"[clipboard] testing {paste}", flush=True)
+            r = subprocess.run([sys.executable, "-c", IMAGE_COMPOSER, str(room), paste], capture_output=True,
+                               text=True, timeout=30, cwd=HERE, env=gui_env(root, display))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            before, messages = json.loads(r.stdout.splitlines()[-1])
+            self.assertEqual(before, 1)
+            self.assertEqual([(m["from"], m["type"], m["text"]) for m in messages],
+                             [("boss", "image", "check this"), ("boss", "image", ""), ("boss", "msg", "next")])
+            for m, expected in zip(messages, [Image.new("RGB", (711, 402), "red"), screenshot]):
+                path = Path(m["image"])
+                self.assertIn(room, path.parents)
+                with Image.open(path) as image:
+                    self.assertEqual(image.size, expected.size)
+                    self.assertTrue(image.convert("RGB").tobytes() == expected.tobytes(), path)
+
+
 NAMED_BOSS_WINDOW = """\
 import argparse, json, os, sys, time
 import chat
@@ -2755,6 +2861,29 @@ class TestChatSyntax(unittest.TestCase):
                          [("run:\n", False), ("def f(x):\n    return 1", True), ("\ndone", False)])
         self.assertEqual(chat.split_code("inline ```x = 1``` and `` alone"),
                          [("inline ", False), ("x = 1", True), (" and `` alone", False)])
+
+    def test_powershell_in_prose(self):
+        assignment = '$ErrorActionPreference="Stop"'
+        command = "Add-Type -AssemblyName System.Windows.Forms"
+        call = "[System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile($env:SWARM_PNG))"
+        text = f"In powershell.exe use {assignment}, {command}, {call}, check=True and timeout=15."
+        pieces = self.fake_chat().pieces(text)
+        self.assertEqual("".join(part for part, tags in pieces), text)
+        self.assertEqual([part for part, tags in pieces if "s:name" in tags],
+                         ["$ErrorActionPreference", "[System.Windows.Forms.Clipboard]", "SetImage",
+                          "[System.Drawing.Image]", "FromFile", "$env:SWARM_PNG"])
+        self.assertIn(("Add-Type", ("code", "sh:cmd")), pieces)
+        self.assertFalse(any("code" in tags for _, tags in self.fake_chat(code_style=False).pieces(text)))
+
+    def test_applescript_and_windows_command_in_prose(self):
+        script = "set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)"
+        text = f"Use AppleScript {script} inside on run argv. Windows use powershell.exe -STA with WinForms."
+        pieces = self.fake_chat().pieces(text)
+        self.assertEqual("".join(part for part, tags in pieces), text)
+        self.assertEqual("".join(part for part, tags in pieces if "code" in tags),
+                         script + "on run argv" + "powershell.exe -STA")
+        self.assertIn(("set", ("code", "s:kw")), pieces)
+        self.assertIn(("-STA", ("code", "sh:flag")), pieces)
 
     def test_pieces_bare_files_without_lookups(self):
         c = self.fake_chat()

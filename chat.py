@@ -4,6 +4,7 @@ import bisect
 import ctypes
 import gc
 import importlib.util
+import io
 import json
 import math
 import os
@@ -12,13 +13,14 @@ import random
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import weakref
 import tkinter as tk
 import tkinter.font as tkfont
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 from pathlib import Path
 
 HERE = str(Path(__file__).resolve().parent)
@@ -64,7 +66,13 @@ SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26
 CHIP_FG = {"cmd": "#f0dcae", "flag": "#ecd0ff", "str": "#bcd9ac", "num": "#f0b0b0", "path": "#b4e4e4",
            "val": "#ecc3ac"}
 SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})|{hover.NAME.pattern}")
-CODE_SPAN = re.compile(r"```([\s\S]*?)```|``(.+?)``|`([^`\n]+)`")
+POWERSHELL = (r"""\$[A-Za-z_]\w*\s*=\s*(?:"[^"\n`]*"|'[^'\n`]*')"""
+              r"|\b[A-Za-z]+-\w+ +-\w+ +\w+(?:\.\w+)+"
+              r"|\[\w+(?:\.\w+)*\]::\w+\((?:[^()\n`]|\([^()\n`]*\))*\)")
+APPLESCRIPT = (r"\bset (?:the )?[\w ]+ to \([^\n`«]*«class [^«»\n`]{4}»\)"
+               r"|«class [^«»\n`]{4}»|\bon run \w+\b")
+COMMAND = r"\b[\w.-]+\.exe(?: +-+[A-Za-z][\w-]*)+"
+CODE_SPAN = re.compile(r"```([\s\S]*?)```|``(.+?)``|`([^`\n]+)`|" + "|".join((POWERSHELL, APPLESCRIPT, COMMAND)))
 FENCE_LANGS = frozenset({
     "python", "py", "js", "javascript", "ts", "typescript", "rust", "rs", "go", "c", "cpp", "java",
     "ruby", "rb", "bash", "sh", "zsh", "fish", "ps1", "powershell", "sql", "json", "yaml", "yml",
@@ -73,7 +81,7 @@ FENCE_LANGS = frozenset({
 
 
 def split_code(text):
-    """Split text into (piece, is_code) tuples for fenced, double, and single backtick spans."""
+    """Split text into (piece, is_code) tuples for backticks and recognizable inline commands."""
     out, last = [], 0
 
     def add(piece, is_code):
@@ -102,7 +110,7 @@ def split_code(text):
         elif m[2] is not None:
             inner = m[2]
         else:
-            inner = m[3]
+            inner = m[3] or m[0]
             if re.fullmatch(r"@\w+", inner):
                 code = False
         add(inner, code)
@@ -137,6 +145,41 @@ def show_at(at, length, last, rng, lo, hi):
     # typing delay that grows with length, after the last shown line, staggered, never past at + hi
     typed = at + min(hi, rng.uniform(lo, lo + (hi - lo) / 4) + (hi - lo) * length / 800)
     return min(at + hi, max(typed, last + rng.uniform(lo / 2, lo)))
+
+
+def selection_bytes(data):
+    # tk 8.6 gives hex fields, split in chunks to bound memory for large screenshots
+    result = bytearray()
+    start = 0
+    while start < len(data):
+        end = data.find(" ", start + 65536)
+        if end < 0:
+            end = len(data)
+        result.extend(int(field, 16) for field in data[start:end].split())
+        start = end + 1
+    return result
+
+
+def clipboard_image(root):
+    from PIL import Image, ImageGrab
+    try:
+        if lib.WINDOWS or lib.MACOS:
+            image = ImageGrab.grabclipboard()
+            if isinstance(image, list):
+                if len(image) == 1 and Path(image[0]).suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}:
+                    return Path(image[0])
+                return None
+            return image
+        targets = root.clipboard_get(type="TARGETS").split()
+        for mime in ("image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"):
+            if mime in targets:
+                data = root.clipboard_get(type=mime)
+                if isinstance(data, str):
+                    data = selection_bytes(data)
+                return Image.open(io.BytesIO(data))
+    except (tk.TclError, OSError, ValueError, Image.DecompressionBombError):
+        return None
+    return None
 
 
 def icons():
@@ -884,6 +927,11 @@ class Chat:
         # packed left of the gear once a newer release is found
         self.update_button = tk.Label(bar, bg=UPDATE, fg=FG, font=self.small, padx=6, pady=1, cursor="hand2")
         self.update_button.bind("<Button-1>", lambda _e: self.install_update())
+        tk.Button(bar, text="Upload Image", command=self.choose_image, bg=INPUT, fg=FG, font=self.small,
+                  relief="flat", highlightthickness=0).pack(side="right", padx=(0, 6))
+        self.pending_image = None
+        self.attachment = tk.Button(bar, text=" ×", compound="left", command=self.clear_image,
+                                    bg=INPUT, fg=FG, relief="flat", highlightthickness=0)
         self.box = box = tk.Frame(bar, bg=INPUT, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         box.pack(side="left", fill="x", expand=True, padx=6, pady=6)
         # wraps and grows a line at a time up to INPUT_LINES, then scrolls
@@ -957,7 +1005,44 @@ class Chat:
         else:
             e.delete("insert", f"insert+{len(re.match(r'\s*\S*\s*', e.get('insert', 'end-1c'))[0])}c")
 
+    def choose_image(self):
+        path = filedialog.askopenfilename(parent=self.tk, title="Attach image",
+                                          filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"),
+                                                     ("All files", "*")])
+        if path:
+            self.attach_image(path)
+        self.entry.focus_set()
+
+    def attach_image(self, source):
+        from PIL import Image, ImageTk
+        try:
+            if isinstance(source, Image.Image):
+                image = source.convert("RGBA")
+            else:
+                with Image.open(source) as original:
+                    image = original.convert("RGBA")
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            messagebox.showerror("Cannot attach image", str(exc), parent=self.tk)
+            return
+        preview = image.copy()
+        preview.thumbnail((56, 36))
+        self.pending_image = image
+        self.attachment.photo = ImageTk.PhotoImage(preview, master=self.tk)
+        self.attachment.configure(image=self.attachment.photo)
+        self.attachment.pack(side="right", before=self.box, padx=(0, 6))
+
+    def clear_image(self):
+        self.pending_image = None
+        self.attachment.pack_forget()
+        self.attachment.configure(image="")
+        self.attachment.photo = None
+        self.entry.focus_set()
+
     def paste(self):
+        image = clipboard_image(self.tk)
+        if image is not None:
+            self.attach_image(image)
+            return
         try:
             clip = self.tk.clipboard_get()
         except tk.TclError:
@@ -1250,6 +1335,8 @@ class Chat:
             candidate = type(self)(a, self.tk, self.size, self.deadline)
         else:
             log(f"reloaded file={why} pid={os.getpid()} mode=inplace threads={threading.active_count()}")
+        if self.pending_image is not None:
+            candidate.attach_image(self.pending_image)
         if draft:
             candidate.entry.insert("1.0", draft)
             candidate.entry.mark_set("insert", cursor)
@@ -1797,8 +1884,21 @@ class Chat:
         if self.query is not None:
             return self.choose()
         text = self.typed().strip()
-        if text:
-            lib.post(self.room, lib.BOSS, text)
+        if text or self.pending_image is not None:
+            path = None
+            try:
+                if self.pending_image is not None:
+                    with tempfile.NamedTemporaryFile(dir=self.dir, suffix=".png", delete=False) as file:
+                        path = Path(file.name)
+                        self.pending_image.save(file, "PNG")
+                lib.post(self.room, lib.BOSS, text, image=path)
+            except OSError as exc:
+                if path:
+                    path.unlink(missing_ok=True)
+                messagebox.showerror("Cannot send message", str(exc), parent=self.tk)
+                return "break"
+            if path:
+                self.clear_image()
             self.entry.delete("1.0", "end")
             self.entry.edit_reset()
         return "break"

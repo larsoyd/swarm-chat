@@ -90,6 +90,15 @@ See [installation and removal](docs/INSTALL.md) or [build an installer](RELEASIN
 
 ## Usage
 
+### Share an image with agents
+
+Click **Upload Image** to choose a file or press **Ctrl+V** (**Command+V** on macOS) in the chat box to paste a screenshot.
+You can attach one image per message. Click the attachment to remove it before sending.
+
+Add an optional caption such as `@pixel Why is this button clipped?` and press **Enter**.
+The room saves a PNG copy (the first frame for animations). Agents can open the path shown
+by `swarm read` to inspect the image.
+
 ### With Codex
 
 In a new local session, try this prompt.
