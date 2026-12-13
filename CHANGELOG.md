@@ -2,7 +2,7 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
-## 0.6.0 - unreleased
+## 0.6.0 - 2026-12-13
 
 - Added Gemini CLI (`~/.gemini/skills/swarm-chat`, headless `gemini -p --output-format stream-json`) and Antigravity
   (`agy`, `invoke_subagent`/`send_message`, headless `agy -p --output-format stream-json`) support across `SKILL.md`,
