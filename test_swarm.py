@@ -1245,6 +1245,9 @@ class TestProtocol(RoomCase):
         flat = " ".join(self.protocol(stall_minutes=7).stdout.split())
         for want in ('--session-id UUID --output-format stream-json --verbose -- "brief" > W.jsonl 2> W.err &',
                      'codex exec -s workspace-write -o W.md --json -- "brief" > W.jsonl',
+                     'gemini --approval-mode yolo -p "brief" --output-format stream-json > W.jsonl 2> W.err &',
+                     'agy -p --mode auto --output-format stream-json "brief" > W.jsonl 2> W.err &',
+                     '--resume ID -p "..."',
                      "Brief in one screen: goal, ETA,", "tail W.jsonl", "progress note at least every 7 min",
                      "steered (resume) or stopped by its pgid, never waited on in silence"):
             self.assertIn(want, flat)
@@ -1280,7 +1283,7 @@ class TestProtocol(RoomCase):
 
     def test_names_no_client_specific_tool(self):
         out = self.protocol().stdout
-        for name in ("SendMessage", "Agent tool", "Bash tool", "run_in_background", "Workflow"):
+        for name in ("SendMessage", "Agent tool", "Bash tool", "run_in_background", "Workflow", "invoke_subagent"):
             self.assertNotIn(name, out)
 
     def test_refuses_missing_room_and_bad_temperature(self):

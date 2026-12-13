@@ -4,6 +4,9 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org). 
 
 ## 0.6.0 - unreleased
 
+- Added Gemini CLI (`~/.gemini/skills/swarm-chat`, headless `gemini -p --output-format stream-json`) and Antigravity
+  (`agy`, `invoke_subagent`/`send_message`, headless `agy -p --output-format stream-json`) support across `SKILL.md`,
+  `protocol.py`, documentation and the Qt installer wizard.
 - `swarm watch` flags a claim owner that has not posted for `--stall` minutes, 5 by default from the new
   `stall_minutes` setting on the options page Agents. It names the owner and its tasks, repeats while the silence
   lasts, and clears when the owner posts.

@@ -11,7 +11,13 @@
             </item>
             <item>
                 <widget class="QPushButton" name="codex">
-                    <property name="text"><string>Use Codex folder</string></property>
+                    <property name="text"><string>Use Codex / Antigravity</string></property>
+                    <property name="autoDefault"><bool>false</bool></property>
+                </widget>
+            </item>
+            <item>
+                <widget class="QPushButton" name="gemini">
+                    <property name="text"><string>Use Gemini CLI folder</string></property>
                     <property name="autoDefault"><bool>false</bool></property>
                 </widget>
             </item>

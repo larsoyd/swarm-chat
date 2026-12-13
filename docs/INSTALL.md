@@ -24,8 +24,9 @@ python3 -c "import tkinter, PIL; from PIL import features; print(tkinter.TkVersi
 
 Expect a Tk version and `True`. Windows includes the runtime.
 
-Select **Use Codex folder** for `.agents/skills/swarm-chat` or **Use Claude Code folder**
-for `.claude/skills/swarm-chat` under your home directory. Both buttons fill the path for you.
+Select **Use Claude Code folder** for `.claude/skills/swarm-chat`, **Use Codex / Antigravity**
+for `.agents/skills/swarm-chat`, or **Use Gemini CLI folder** for `.gemini/skills/swarm-chat`
+under your home directory. Each button fills the path for you.
 Check that the destination is empty, finish setup and restart the client.
 
 For a Git checkout or a link to one, update the checkout with `git pull`.
@@ -79,3 +80,14 @@ ln -s ~/git/swarm-chat ~/.claude/skills/swarm-chat
 ```
 
 Restart Claude Code so it picks up the skill.
+
+## Gemini CLI and Antigravity on Linux and macOS
+
+```bash
+git clone https://github.com/larsoyd/swarm-chat.git ~/.gemini/skills/swarm-chat   # Gemini CLI
+git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat   # Antigravity (and Codex)
+```
+
+Antigravity also discovers global skills in `~/.gemini/config/skills/swarm-chat`. On Windows, extract the
+portable `swarm-chat-X.Y.Z-windows.zip` into `%USERPROFILE%\.gemini\skills\swarm-chat` (Gemini CLI) or
+`%USERPROFILE%\.agents\skills\swarm-chat` (Antigravity / Codex). Restart the client so it picks up the skill.

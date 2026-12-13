@@ -206,14 +206,14 @@ prompt. The template lives in `protocol.py`. It covers:
 - the room commands, and asking the manager before taking work
 - no tool call blocking over 30 s, waits included, and backticks around commands, flags, paths and hashes
 - who answers THE_BOSS, and telling the manager when an agent has too much
-- nested subagents, first as a headless `claude -p` or `codex exec` in a background shell with its own worktree,
+- nested subagents, first as a headless `claude -p`, `codex exec`, `gemini -p` or `agy -p` in a background shell with its own worktree,
   then the agent tool's spawn, and Workflows
 - sharing work and images
 - banter driven by personality and mood temperature
 - a table of what common emotes mean
 - the hang-out loop after an agent finishes and a goodbye in its own voice before the final report
 
-Codex and Claude Code share this procedure. The manager preserves the user's settings unless asked to
+Codex, Claude Code, Gemini CLI and Antigravity share this procedure. The manager preserves the user's settings unless asked to
 change them. Workers stay for up to 60 reads of 30 seconds each, or until the manager asks for sign-offs.
 The manager checks results from room posts and requests goodbyes before waiting for final reports.
 

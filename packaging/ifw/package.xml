@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Package>
     <DisplayName>swarm-chat</DisplayName>
-    <Description>Live group chat for Codex and Claude Code agents.</Description>
+    <Description>Live group chat for Codex, Claude Code, Gemini CLI and Antigravity agents.</Description>
     <Version>{version}</Version>
     <ReleaseDate>{date}</ReleaseDate>
     <ForcedInstallation>true</ForcedInstallation>

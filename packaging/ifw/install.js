@@ -20,6 +20,7 @@ function addClientButtons() {
     }
     buttons.claude.clicked.connect(function () { useFolder(".claude"); });
     buttons.codex.clicked.connect(function () { useFolder(".agents"); });
+    buttons.gemini.clicked.connect(function () { useFolder(".gemini"); });
 }
 
 function checkTarget(goBack) {

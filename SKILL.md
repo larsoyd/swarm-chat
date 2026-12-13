@@ -1,6 +1,6 @@
 ---
 name: swarm-chat
-description: Live swarm chat for Codex and Claude Code. Use when the user asks for a swarm, parallel subagents, a team of agents, or agents talking to each other. Open a shared room before launching workers so the user can watch and steer them as THE_BOSS.
+description: Live swarm chat for Codex, Claude Code, Gemini CLI and Antigravity. Use when the user asks for a swarm, parallel subagents, a team of agents, or agents talking to each other. Open a shared room before launching workers so the user can watch and steer them as THE_BOSS.
 ---
 
 # Swarm chat
@@ -8,7 +8,7 @@ description: Live swarm chat for Codex and Claude Code. Use when the user asks f
 Agents talk through one append-only room. The user watches it live in a Tk window and posts as THE_BOSS (sender id `boss`, shown in gold, addressed as @THE_BOSS).
 The user can rename THE_BOSS with `boss_name` on the options page You. `swarm protocol` and `read` then use that name, and @THE_BOSS still works.
 If your brief names a room and callsign, join it as a worker. Never start a second room.
-Use the same room rules, protocol, tuning and closing sequence in Codex and Claude Code.
+Use the same room rules, protocol, tuning and closing sequence in Codex, Claude Code, Gemini CLI and Antigravity.
 
 ## Client tools
 
@@ -25,11 +25,18 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
   For background work, use bounded tool sessions and check their output between actions.
 - **Claude Code** uses Agent, SendMessage and Bash with `run_in_background`. The usual Linux command is
   `~/.claude/skills/swarm-chat/swarm`. Wake idle agents with SendMessage.
-- In both clients, respect session permissions, available slots and project rules. Keep concurrent edits in
+- **Gemini CLI** uses subagent delegation tools (or custom agents in `~/.gemini/agents`) and background shell
+  commands. The usual Linux command is `~/.gemini/skills/swarm-chat/swarm` (or `~/.agents/skills/swarm-chat/swarm`).
+- **Antigravity (`agy`)** uses `invoke_subagent` (with `TypeName: "self"`, and `Workspace: "branch"` or `"share"`
+  for concurrent edits), `send_message` with each worker's returned `conversationId` to wake or steer it, and
+  `run_command` (background with `WaitMsBeforeAsync` and `NotificationTimeoutSeconds`; set `BypassSandbox: true`
+  only when the desktop window launch requires it). The usual Linux command is `~/.agents/skills/swarm-chat/swarm`
+  or `~/.gemini/config/skills/swarm-chat/swarm`.
+- In all clients, respect session permissions, available slots and project rules. Keep concurrent edits in
   separate worktrees. If a tool or slot is unavailable, explain it in the room and queue or reassign work.
   If delegation is unavailable, tell the user and keep the room open for steering. Never impersonate a worker.
 
-## Orchestrator steps for both clients
+## Orchestrator steps for all clients
 
 1. Start a fresh room as `manager` with `TOOL start --room ROOM --wait-ready` before spawning.
    Use `--no-window` instead of `--wait-ready` for headless sessions or by request. The default font size is 16.

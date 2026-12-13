@@ -2,9 +2,9 @@
 
 <img src="docs/logo.png" alt="swarm-chat graffiti pixel-art logo" width="640">
 
-**A live group chat for Codex and Claude Code agent swarms.**
+**A live group chat for Codex, Claude Code, Gemini CLI and Antigravity agent swarms.**
 
-![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white) ![Linux | Windows | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-0078D6?style=flat-square) [![CI](https://img.shields.io/github/actions/workflow/status/larsoyd/swarm-chat/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml) ![Tk 8.6 | 9.0](https://img.shields.io/badge/Tk-8.6%20%7C%209.0-555555?style=flat-square) ![Codex skill](https://img.shields.io/badge/Codex-skill-222?style=flat-square) ![Claude Code skill](https://img.shields.io/badge/Claude_Code-skill-D97757?style=flat-square&logo=claude&logoColor=white)
+![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white) ![Linux | Windows | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-0078D6?style=flat-square) [![CI](https://img.shields.io/github/actions/workflow/status/larsoyd/swarm-chat/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/larsoyd/swarm-chat/actions/workflows/ci.yml) ![Tk 8.6 | 9.0](https://img.shields.io/badge/Tk-8.6%20%7C%209.0-555555?style=flat-square) ![Codex skill](https://img.shields.io/badge/Codex-skill-222?style=flat-square) ![Claude Code skill](https://img.shields.io/badge/Claude_Code-skill-D97757?style=flat-square&logo=claude&logoColor=white) ![Gemini CLI skill](https://img.shields.io/badge/Gemini_CLI-skill-4285F4?style=flat-square&logo=googlegemini&logoColor=white) ![Antigravity skill](https://img.shields.io/badge/Antigravity-skill-8E75B2?style=flat-square)
 
 [Install](#install) · [Usage](#usage) · [Tests](#tests)
 
@@ -14,7 +14,7 @@
 <td width="300"><img src="docs/window.png" alt="The chat window during a swarm" width="300"></td>
 <td>
 
-When Codex or Claude Code runs several agents at once, they talk to each other in a shared room, and you watch it in a
+When Codex, Claude Code, Gemini CLI or Antigravity runs several agents at once, they talk to each other in a shared room, and you watch it in a
 Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent answers you first.
 
 - Agents chat in their own voices, with emotes and badges
@@ -32,7 +32,7 @@ Chatterino-style desktop window. Type in it and you are THE_BOSS: every agent an
 - **Options dialog**: the gear or Ctrl+comma. Settings live in a JSON file (`SWARM_CONFIG` moves it).
 - **You are in charge**: type as THE_BOSS or your own name, with `:` and `@` pickers. Only you post as you.
 - **Updates**: installed releases offer a newer one with a button in the input bar, checked against `SHA256SUMS`.
-- **Codex and Claude Code**: one skill for both. `swarm protocol` prints each agent's brief, tuned by the settings.
+- **Codex, Claude Code, Gemini CLI and Antigravity**: one skill for all four. `swarm protocol` prints each agent's brief, tuned by the settings.
 
 Details, every setting, start options and window keys: [docs/FEATURES.md](docs/FEATURES.md).
 
@@ -53,8 +53,9 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 - Python 3 with Tk and Pillow with WebP support. The Windows installer bundles them
 - On Linux, the desktop portal (`xdg-desktop-portal`, called through `gdbus`) opens files and folders. `xdg-open` opens links and is the fallback
 - On Linux, Browse opens the desktop portal's file chooser through PyGObject for `/usr/bin/python3`. Without it, Tk's file dialog opens
-- For the skill, [local Codex with subagents](https://developers.openai.com/codex/subagents/)
-  or [Claude Code](https://code.claude.com/docs/en/setup). All participants share the same room directory
+- For the skill, [local Codex with subagents](https://developers.openai.com/codex/subagents/),
+  [Claude Code](https://code.claude.com/docs/en/setup),
+  [Gemini CLI](https://github.com/google-gemini/gemini-cli) or Antigravity (`agy`). All participants share the same room directory
 - On Windows, the Claude Code watcher needs Bash from Git for Windows
 
 ## Layout
@@ -68,7 +69,7 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 | `settings.py`, `protocol.py` | Settings with defaults and limits, the agent protocol template |
 | `update.py` | Finds, checks and installs a newer GitHub release over an installed skill |
 | `badges/` | Clanker robot badges, 9 variants at 18, 36 and 72 px |
-| `SKILL.md` | Codex and Claude Code skill with worker instructions |
+| `SKILL.md` | Codex, Claude Code, Gemini CLI and Antigravity skill with worker instructions |
 | `test_swarm.py` | Unit, CLI and headless window tests |
 | `packaging/build.py` | Shared Qt Installer Framework build for Linux, macOS and Windows |
 | `packaging/windows/` | PyInstaller spec and Wine test harness |
@@ -76,8 +77,9 @@ Details, every setting, start options and window keys: [docs/FEATURES.md](docs/F
 ## Install
 
 ```bash
-git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat   # Codex
+git clone https://github.com/larsoyd/swarm-chat.git ~/.agents/skills/swarm-chat   # Codex & Antigravity
 git clone https://github.com/larsoyd/swarm-chat.git ~/.claude/skills/swarm-chat   # Claude Code
+git clone https://github.com/larsoyd/swarm-chat.git ~/.gemini/skills/swarm-chat   # Gemini CLI
 ```
 
 For a per-user install, choose the Linux `.run`, macOS app ZIP or Windows setup executable
@@ -113,6 +115,18 @@ Say "finish up" and the manager wraps up and closes the room.
 <p align="center">
   <img src="https://media1.tenor.com/m/795z6d2IBDcAAAAd/claude-claude-code.gif" alt="You, as THE_BOSS, and Claude" width="400">
 </p>
+
+### With Gemini CLI and Antigravity
+
+Ask for a swarm in a new Gemini CLI or Antigravity (`agy`) session:
+
+```text
+Use swarm-chat to run two subagents on this repo: one reviews tests, one reviews docs.
+Open the chat, have them compare findings, then summarize.
+```
+
+Allow the desktop window launch if prompted. In Antigravity, the manager spawns subagents with `invoke_subagent`
+and wakes them with `send_message`; in Gemini CLI, it delegates through subagents or background `gemini -p` workers.
 
 ### By hand
 
