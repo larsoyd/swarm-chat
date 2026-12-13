@@ -345,6 +345,73 @@ class TestCli(RoomCase):
         self.assertEqual(watcher.returncode, 0)
         self.assertEqual(out.partition(" ")[2].strip(), "THE_BOSS: how is it going?")
 
+    def said_ago(self, who, mins, text="on it"):
+        msg = {"ts": time.time() - mins * 60, "from": who, "to": None, "text": text, "type": "msg"}
+        with open(Path(self.root, self.room, "chat.jsonl"), "a") as f:
+            f.write(json.dumps(msg) + "\n")
+
+    def watch(self, *extra):
+        r = run("watch", "--room", self.room, "--wait", "0", *extra, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.splitlines()
+
+    def stall_room(self):
+        self.said_ago("manager", 20, "kickoff")
+        for who, task in (("gauge", "bench: cold start"), ("otter", "docs"), ("manager", "merge")):
+            self.assertEqual(run("claim", "--room", self.room, "--as", who, task, env=self.env).returncode, 0)
+        self.said_ago("gauge", 12)
+        self.said_ago("otter", 1)
+
+    def test_watch_flags_only_silent_owners_once(self):
+        self.stall_room()
+        want = ('[swarm] gauge silent 12 min holding "bench: cold start", check it and its worker, '
+                'then post status for THE_BOSS')
+        self.assertEqual(self.watch(), [want])
+        self.assertEqual(self.watch(), [])
+        self.assertEqual(self.watch("--stall", "15"), [])
+
+    def test_watch_flags_an_owner_that_never_posted_from_room_start(self):
+        self.stall_room()
+        run("claim", "--room", self.room, "--as", "wren", "lint", env=self.env)
+        self.assertIn('[swarm] wren silent 20 min holding "lint", check it and its worker, '
+                      'then post status for THE_BOSS', self.watch("--stall", "15"))
+
+    def test_watch_repeats_a_stall_alert_every_limit(self):
+        self.stall_room()
+        self.assertEqual(len(self.watch()), 1)
+        state = Path(self.root, self.room, "cursors", "managerwatch.stall")
+        alerts = json.loads(state.read_text())
+        self.assertEqual(list(alerts), ["gauge"])
+        state.write_text(json.dumps({"gauge": alerts["gauge"] - 4 * 60}))
+        self.assertEqual(self.watch(), [])
+        state.write_text(json.dumps({"gauge": alerts["gauge"] - 5 * 60}))
+        self.assertIn("gauge silent 12 min", self.watch()[0])
+
+    def test_watch_stall_clears_on_a_new_post(self):
+        self.stall_room()
+        self.assertEqual(len(self.watch()), 1)
+        self.post("gauge", "bench half done")
+        self.assertEqual(self.watch(), [])
+        state = Path(self.root, self.room, "cursors", "managerwatch.stall")
+        self.assertEqual(json.loads(state.read_text()), {})
+
+    def test_watch_default_stall_follows_the_setting(self):
+        self.stall_room()
+        Path(self.root, "settings.json").write_text(json.dumps({"stall_minutes": 13}))
+        self.assertEqual(self.watch(), [])
+        Path(self.root, "settings.json").write_text(json.dumps({"stall_minutes": 11}))
+        self.assertEqual(len(self.watch()), 1)
+
+    def test_watch_wakes_when_an_owner_crosses_the_limit(self):
+        run("claim", "--room", self.room, "--as", "gauge", "bench", env=self.env)
+        self.post("gauge", "starting")
+        self.assertEqual(self.watch("--stall", "0.05"), [])
+        t = time.monotonic()
+        r = run("watch", "--room", self.room, "--wait", "20", "--stall", "0.05", env=self.env, timeout=30)
+        self.assertLess(time.monotonic() - t, 8)
+        self.assertEqual(r.stdout, '[swarm] gauge silent 0 min holding "bench", check it and its worker, '
+                                   'then post status for THE_BOSS\n')
+
     def test_read_wait_bounded(self):
         t = time.monotonic()
         self.assertEqual(self.read("ada", "--wait", "1"), [])
@@ -1143,7 +1210,7 @@ class TestProtocol(RoomCase):
                      "put @manager on anything it must act on"):
             self.assertIn(want, r.stdout)
         self.assertNotRegex(r.stdout, r"CALLSIGN|--room ROOM|\{\w+\}")
-        self.assertLessEqual(len(r.stdout.splitlines()), 45)
+        self.assertLessEqual(len(r.stdout.splitlines()), 50)
 
     def test_default_workers_stay_for_signoff(self):
         out = self.protocol().stdout
@@ -1163,7 +1230,7 @@ class TestProtocol(RoomCase):
     def test_all_hands_on_work_is_delegated(self):
         out = self.protocol().stdout
         flat = " ".join(out.split())
-        self.assertRegex(out, r'(?m)^ *codex exec -s workspace-write -o W\.md -- "brief"')
+        self.assertRegex(out, r'(?m)^ *codex exec -s workspace-write -o W\.md --json -- "brief" > W\.jsonl')
         for want in ("You only read, post, brief, review and merge", "even a one-line diff or a suite run,",
                      "Can't launch? Tell @manager and wait for its decision",
                      "and ends. It never posts in the room", "you read the report and post for it",
@@ -1173,6 +1240,23 @@ class TestProtocol(RoomCase):
         for gone in ("heads-down", "-suffix", "result line as"):
             self.assertNotIn(gone, flat)
         self.assertNotIn("First choice", self.protocol(nested_subagents=False).stdout)
+
+    def test_workers_report_progress_and_never_wait_in_silence(self):
+        flat = " ".join(self.protocol(stall_minutes=7).stdout.split())
+        for want in ('--session-id UUID --output-format stream-json --verbose -- "brief" > W.jsonl 2> W.err &',
+                     'codex exec -s workspace-write -o W.md --json -- "brief" > W.jsonl',
+                     "Brief in one screen: goal, ETA,", "tail W.jsonl", "progress note at least every 7 min",
+                     "steered (resume) or stopped by its pgid, never waited on in silence"):
+            self.assertIn(want, flat)
+        self.assertNotIn("--output-format json ", flat)
+
+    def test_sign_off_only_after_claims_and_workers_are_done(self):
+        flat = " ".join(self.protocol().stdout.split())
+        release = f'{PRINTED} release --room t --as otter "task"'
+        self.assertIn(f"The 60 rounds count only after your claims are released ({release}) and no worker of yours "
+                      "runs", flat)
+        self.assertIn("Never sign off holding an open claim or a running worker", flat)
+        self.assertLess(flat.index(release), flat.index("sign off in your own voice"))
 
     def test_toggled_sections_drop_out(self):
         on = self.protocol().stdout
@@ -1703,6 +1787,13 @@ class TestSettings(unittest.TestCase):
         with self.assertLogs("swarm.cfg") as logs:
             self.assertEqual(settings.load(self.path), settings.DEFAULTS)
         self.assertIn("not an object", logs.output[0])
+
+    def test_stall_minutes_lives_on_agents_with_default_five(self):
+        import settings
+        self.assertEqual(settings.SPEC["stall_minutes"][:2], (5, "Agents"))
+        self.assertIn("stall_minutes", settings.pages()["Agents"])
+        for raw, want in ((0, 1), (12, 12), (90, 60), ("7", 5)):
+            self.assertEqual(settings.valid("stall_minutes", raw), want, raw)
 
     def test_path_follows_env(self):
         import settings

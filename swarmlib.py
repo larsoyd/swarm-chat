@@ -167,6 +167,19 @@ def claims(room):
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+def owners(room, minutes, now):
+    # claim owners with their last post, one that never posted counts from the room's first line
+    msgs, _ = read_from(room_dir(room) / "chat.jsonl", 0)
+    last = {m["from"]: m["ts"] for m in msgs}
+    tasks = {}
+    for task, who in claims(room).items():
+        if who not in ("manager", BOSS):
+            tasks.setdefault(who, []).append(task)
+    start = msgs[0]["ts"] if msgs else now
+    return [(who, last.get(who, start), held, now - last.get(who, start) >= minutes * 60)
+            for who, held in tasks.items()]
+
+
 def claim(room, who, task, release=False):
     task, who = " ".join(task.lower().split()), ident(who)
     d = room_dir(room)

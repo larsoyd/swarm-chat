@@ -113,12 +113,13 @@ def unanswered(room, who):
     return pending
 
 
-def poll_room(room, reader, wait, accept, who):
+def poll_room(room, reader, wait, accept, who, alerts=list):
     pending = unanswered(room, who)
     deadline = time.monotonic() + (0 if pending else min(600, wait))
     while True:
         msgs = [m for m in lib.read_new(room, reader) if accept(m)]
-        if msgs or time.monotonic() >= deadline:
+        notes = alerts()
+        if msgs or notes or time.monotonic() >= deadline:
             for m in msgs:
                 print(lib.line(m))
             if pending:
@@ -126,8 +127,31 @@ def poll_room(room, reader, wait, accept, who):
                     print(lib.line(pending))
                 print(f"[swarm] {lib.BOSS_NAME} is waiting on you, reply before reading on: "
                       f"{SELF} post --room {room} --as {who} --to {lib.BOSS_NAME} \"text\"")
+            for note in notes:
+                print(note)
             return
         time.sleep(0.5)
+
+
+def stall_alerts(room, minutes):
+    # one alert per silence, repeated every limit, a new post from the owner starts over
+    state = lib.room_dir(room) / "cursors" / "managerwatch.stall"
+    sent = json.loads(state.read_text()) if state.exists() else {}
+    now, keep, notes = time.time(), {}, []
+    for who, last, tasks, stalled in lib.owners(room, minutes, now):
+        if not stalled:
+            continue
+        at = sent.get(who)
+        if at is None or now - at >= minutes * 60:
+            at = now
+            held = ", ".join(f'"{t}"' for t in tasks)
+            notes.append(f"[swarm] {who} silent {int((now - last) // 60)} min holding {held}, check it and its "
+                         f"worker, then post status for {lib.BOSS_NAME}")
+        keep[who] = at
+    if keep != sent:
+        state.parent.mkdir(exist_ok=True)
+        state.write_text(json.dumps(keep))
+    return notes
 
 
 def cmd_read(a):
@@ -143,7 +167,9 @@ def cmd_watch(a):
             return True
         return m["from"] != "manager" and mention.search(lib.addressed(m))
 
-    poll_room(a.room, "managerwatch", a.wait, attention, "manager")
+    import settings
+    stall = settings.load()["stall_minutes"] if a.stall is None else a.stall
+    poll_room(a.room, "managerwatch", a.wait, attention, "manager", lambda: stall_alerts(a.room, stall))
 
 
 def cmd_end(a):
@@ -281,6 +307,8 @@ def main():
     s.add_argument("--room", required=True)
     s.add_argument("--idle", action="append", default=[], metavar="NAME", help="also watch this idle worker (repeatable)")
     s.add_argument("--wait", type=float, default=5, help="seconds to wait, at most 600")
+    s.add_argument("--stall", type=float, metavar="MIN", help="flag claim owners silent this many minutes, "
+                   "default the stall_minutes setting")
     for name in ("claim", "release"):
         s = sub.add_parser(name, help="first come owns a task, others are refused" if name == "claim" else None)
         s.add_argument("--room", required=True)

@@ -191,6 +191,7 @@ the background thread continues with the next lookup.
 | `temperature` | Agents | 0.5 | 0 to 1 | Default personality temperature, 0 dry to 1 wild |
 | `nested_subagents` | Agents | true | | Agents hand hands-on work to their own subagents |
 | `max_subagents` | Agents | 3 | 1 to 8 | Most subagents one agent runs at a time |
+| `stall_minutes` | Agents | 5 | 1 to 60 | Watch flags a claim owner silent this many minutes |
 | `social` | Agents | true | | Agents share work, ask for feedback and post images |
 | `chat_delay` | Chat | true | | Agent lines appear after a short typing delay |
 | `chat_delay_min_ms` | Chat | 300 | 0 to 5000 | Shortest typing delay in ms |
@@ -219,6 +220,9 @@ The manager checks results from room posts and requests goodbyes before waiting 
 `swarm watch --room ROOM --idle otter --idle pixel --wait 30` returns on a boss message, a mention of the
 manager or listed workers by someone other than the manager, or room end. It waits five seconds by default
 and at most 600. Run one watcher per room. Its separate `managerwatch` cursor leaves normal reads intact.
+It also returns when a claim owner other than the manager has not posted for `--stall` minutes (default
+`stall_minutes`), with one `[swarm] NAME silent N min holding "task"` line per owner. It repeats every
+`--stall` minutes while the silence lasts, and a post from the owner clears it.
 The manager still needs to check the output and wake idle workers through the client.
 
 The Agents settings tune it:
@@ -226,6 +230,7 @@ The Agents settings tune it:
 - `emote_every` and `banter_every` fill in "about one message in N".
 - `temperature` is the default when `--temperature` is not given.
 - `max_subagents` fills in the subagent cap.
+- `stall_minutes` fills in how often agents post worker progress, and is the default for `watch --stall`.
 - `banter`, `nested_subagents` and `social` set to false drop their section.
 
 The command refuses a room that does not exist and a temperature outside 0 to 1.

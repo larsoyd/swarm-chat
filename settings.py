@@ -25,6 +25,7 @@ SPEC = {
     "temperature": (0.5, "Agents", "Default personality temperature, 0 dry to 1 wild"),
     "nested_subagents": (True, "Agents", "Agents hand hands-on work to their own subagents"),
     "max_subagents": (3, "Agents", "Most subagents one agent runs at a time"),
+    "stall_minutes": (5, "Agents", "Watch flags a claim owner silent this many minutes"),
     "social": (True, "Agents", "Agents share work, ask for feedback and post images"),
     "chat_delay": (True, "Chat", "Agent lines appear after a short typing delay"),
     "chat_delay_min_ms": (300, "Chat", "Shortest typing delay in ms"),
@@ -37,7 +38,7 @@ SPEC = {
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 LIMITS = {"image_hover_max": (64, 4000), "emote_every": (1, 20), "banter_every": (1, 20), "temperature": (0.0, 1.0),
-          "max_subagents": (1, 8), "bare_names": (0, 20), "chat_delay_min_ms": (0, 5000),
+          "max_subagents": (1, 8), "stall_minutes": (1, 60), "bare_names": (0, 20), "chat_delay_min_ms": (0, 5000),
           "chat_delay_max_ms": (0, 10000)}
 # key: allowed values, the options dialog shows these as a dropdown
 CHOICES = {"boss_badge": ["none", *emotes.BADGES], "boss_clanker": ["none", *emotes.CLANKERS]}
