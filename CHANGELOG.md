@@ -2,7 +2,14 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org). See [RELEASING.md](RELEASING.md).
 
-## 0.7.0 - unreleased
+## 0.7.0 - 2026-12-13
+
+- Fixed missing syntax highlighting on file names, paths, and code chips in chat:
+  - Bare file names and paths now style reliably even outside git repositories or with `code_hover` disabled, while skipping URLs and `git@` remotes.
+  - Expanded file/path detection in `hover.py` for dotfiles (`.gitignore`, `.env.local`), hyphens, longer/alphanumeric extensions (`.7z`, `.properties`, `.zst`, `.zig`, etc.), `file:` prefixes, absolute, tilde (`~/`), and Windows backslash paths, `ENV=val` shell prefixes, `PATH` arguments, and `CALL` arguments.
+  - Non-shell backticked and fenced code chips now run through `hover.syntax()` with `s:*` tags instead of falling through unstyled, and `shell()` no longer swallows multiline code or language keywords (`import`, `return`, `class`, etc.).
+- Fixed the flaky Windows installer CI failure in `packaging/test_installer.py` by isolating each install/purge attempt's target directory from Windows' detached `maintenancetool.exe` self-deleter and retrying transient Windows `purge` open errors.
+- Updated `SKILL.md` and `protocol.py` so `manager` keeps the session's main model and effort while spawned workers default to each client's lighter/faster model tier (such as `Model: "flash"` in Antigravity) unless the user or task calls for a heavier model.
 
 ## 0.6.0 - 2026-12-13
 

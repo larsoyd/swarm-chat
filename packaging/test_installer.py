@@ -54,6 +54,21 @@ def check_cli(skill, work):
     run(swarm, "end", "--room", "ci")
 
 
+def purge(maintenance, work):
+    cmd = [maintenance, *CONFIRM, "purge"]
+    if not WINDOWS:
+        subprocess.run(cmd, cwd=work, check=True, timeout=90)
+        return
+    # Windows Defender / IFW can briefly fail to open the fresh maintenance tool right after install
+    for tries in range(5):
+        result = subprocess.run(cmd, cwd=work, timeout=90)
+        if result.returncode == 0:
+            return
+        if tries < 4:
+            time.sleep(1)
+    raise subprocess.CalledProcessError(result.returncode, cmd)
+
+
 def exercise(artifact, work):
     if MAC:
         subprocess.run(["ditto", "-x", "-k", artifact, work], check=True, timeout=60)
@@ -68,9 +83,10 @@ def exercise(artifact, work):
     if result.returncode <= 0 or list(checkout.iterdir()) != [marker] or marker.read_text() != "keep":
         raise RuntimeError("installer did not safely reject a checkout")
 
-    skill = work / "Skill test" / ".agents" / "skills" / "swarm-chat"
-    sentinel = skill / "my-notes.txt"
     for attempt in range(2):
+        # Isolate each attempt so Windows' detached self-deleter from attempt 0 cannot touch attempt 1
+        skill = work / f"Skill test {attempt}" / ".agents" / "skills" / "swarm-chat"
+        sentinel = skill / "my-notes.txt"
         subprocess.run([artifact, "--root", skill, *CONFIRM, "install"], cwd=work, check=True, timeout=120)
         maintenance = skill / ("maintenancetool.exe" if WINDOWS else "maintenancetool")
         if MAC:
@@ -79,7 +95,7 @@ def exercise(artifact, work):
             check_cli(skill, work)
         else:
             sentinel.write_text("keep")
-        subprocess.run([maintenance, *CONFIRM, "purge"], cwd=work, check=True, timeout=90)
+        purge(maintenance, work)
         # Windows finishes removing the maintenance tool after the command exits
         expected = {sentinel} if attempt else set()
         for _ in range(60):
@@ -89,8 +105,8 @@ def exercise(artifact, work):
             time.sleep(0.5)
         else:
             raise RuntimeError(f"unexpected files after removal: {remaining}")
-    if sentinel.read_text() != "keep":
-        raise RuntimeError("uninstall changed a user file")
+        if attempt and sentinel.read_text() != "keep":
+            raise RuntimeError("uninstall changed a user file")
 
 
 if __name__ == "__main__":

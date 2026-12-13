@@ -6,17 +6,35 @@ from pathlib import Path
 import swarmlib as lib
 
 # a file name never holds .. before more name, so abc1234..def5678 stays two hashes
-FILE = r"(?:[\w.-]+/)*(?![\w.-]*\.\.[\w-])[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7}"
+EXT = r"\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,15}"
+DOTFILE = r"\.[A-Za-z_][\w-]*(?:\.[\w-]+)*"
+REGFILE = rf"(?![\w.-]*\.\.[\w-])[\w-][\w.-]*{EXT}"
+DIR = r"(?:(?:/|~/|[A-Za-z]:[\\/])?(?:[\w.-]+[\\/])+)"
+FILE = rf"(?:{DIR})?(?:{DOTFILE}|{REGFILE})"
+EXTLESS = r"(?:(?:/|~/|\.\.?[\\/]|[A-Za-z]:[\\/]|\.[A-Za-z_][\w-]*[\\/])(?:[\w.-]+[\\/])*[\w.-]+|(?:[\w.-]+[\\/]){2,}[\w.-]+)"
 LINES = r"(?::(\d+)(?:-(\d+))?)?"
 # a bare hash needs a letter and a digit so plain numbers and words stay text
 HASH = r"(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}"
-CALL = r"(?:\((?:\w+(?:, ?\w+)*)?\))?"
+ARG = r"(?:[\w.*=-]+|\"[^\"\n]*\"|'[^'\n]*')"
+CALL = rf"(?:\((?:{ARG}(?:, ?{ARG})*)?\))?"
 # a bare hash or file ref followed by a call is code, not a ref, and a hash may end a range like a..b
-BARE = re.compile(rf"(?:(?<![\w/.:-])({FILE}){LINES}|(?:(?<![\w/.:-])|(?<=\.\.))({HASH}))(?![\w/(-])")
+BARE = re.compile(rf"(?:(?<![\w/.@+-])({FILE}|{EXTLESS}){LINES}|(?:(?<![\w/.:-])|(?<=\.\.))({HASH}))(?![\w/\\(-])")
 NAME = re.compile(rf"(?<![\w/.:@-])(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*){CALL}(?![\w/@-]|\.\w)")
-URL = re.compile(r"\w+://\S+|www\.\S+")
-PATH = re.compile(rf"({FILE}|(?:[\w.-]+/)+[\w.-]+){LINES}")
+URL = re.compile(r"\w+://\S+|www\.\S+|[\w.-]+@[\w.-]+:\S+")
+PATH = re.compile(rf"({FILE}|(?:(?:/|~/|[A-Za-z]:[\\/])?(?:[\w.-]+[\\/])+[\w.-]+)){LINES}")
 IDENT = re.compile(rf"(?:\w+\.)*([A-Za-z_]\w*){CALL}")
+ENV = r"[A-Za-z_]\w*=\S*"
+FILE_EXTS = frozenset({
+    ".py", ".pyi", ".pyw", ".md", ".mdx", ".txt", ".log", ".json", ".jsonl", ".ipynb", ".yml", ".yaml", ".toml",
+    ".ini", ".cfg", ".conf", ".xml", ".html", ".htm", ".css", ".scss", ".js", ".jsx", ".ts", ".tsx", ".mjs",
+    ".cjs", ".rs", ".go", ".zig", ".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".java", ".kt", ".swift", ".rb",
+    ".php", ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".sql", ".db", ".sqlite", ".csv", ".tsv",
+    ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".tar", ".xz", ".zst",
+    ".bz2", ".7z", ".whl", ".exe", ".dll", ".so", ".dylib", ".lock", ".patch", ".diff", ".err", ".out", ".env",
+    ".properties", ".xcstrings", ".strings", ".spec", ".rst", ".tex", ".lua", ".r", ".jl", ".ex", ".exs", ".erl",
+    ".hs", ".ml", ".clj", ".scala", ".dart", ".vue", ".svelte", ".proto", ".graphql", ".tf", ".hcl", ".nix",
+    ".cmake", ".mk", ".service", ".socket", ".timer", ".desktop", ".plist", ".reg", ".inf", ".local",
+})
 QUOTED = r"\"(?:\\.|[^\"\\])*\"?|'[^']*'?"
 WORD = re.compile(rf"(?:{QUOTED}|[^\s\"'])+|\s+")
 MAX_PREVIEW_BYTES = 1024 * 1024
@@ -38,7 +56,14 @@ def file_ref(m):
 
 
 def bare_refs(text):
-    return [(m.start(), m.end(), file_ref(m) if m[1] else ("commit", m[4])) for m in BARE.finditer(text)]
+    urls = [m.span() for m in URL.finditer(text)]
+    return [(m.start(), m.end(), file_ref(m) if m[1] else ("commit", m[4]))
+            for m in BARE.finditer(text) if not any(a <= m.start() < b for a, b in urls)]
+
+
+def is_file_like(path):
+    """Return True for unambiguous path strings, dotfiles, or common file extensions."""
+    return "/" in path or "\\" in path or path.startswith(".") or Path(path).suffix.lower() in FILE_EXTS
 
 
 def code_shaped(name):
@@ -50,10 +75,12 @@ def code_shaped(name):
 def bare_names(text, codes, cap):
     # the first cap distinct names in plain text worth a definition lookup
     urls = [m.span() for m in URL.finditer(text)]
+    files = [(a, b) for a, b, ref in bare_refs(text) if ref[0] == "file" and is_file_like(ref[1])]
     out = []
     for m in NAME.finditer(text):
         if (code_shaped(m[0]) and m[0] not in codes and m[0] not in out
-                and not any(a <= m.start() < b for a, b in urls)):
+                and not any(a <= m.start() < b for a, b in urls)
+                and not any(a <= m.start() < b for a, b in files)):
             out.append(m[0])
     return out[:cap]
 
@@ -117,21 +144,33 @@ def syntax(line):
     return out
 
 
+NON_SHELL_KW = frozenset(KEYWORDS) - {"export", "type"}
+
+
 def shell(code):
     # a chip that reads as a command line, as (piece, kind), None for a single word, a ref or other code
+    if "\n" in code:
+        return None
     words = WORD.findall(code)
     bare = re.sub(QUOTED, "", code)
-    if (len(words) < 3 or not re.fullmatch(r"[\w.~/+-]+", words[0]) or re.search(r"[(){}]", bare)
-            or any(w in ("=", "==", "!=", "+=") for w in words)):
+    if (len(words) < 3 or not (re.fullmatch(r"(?:[A-Za-z]:)?[\w.~/\\+-]+", words[0]) or re.fullmatch(ENV, words[0]))
+            or words[0] in NON_SHELL_KW
+            or re.search(r"[(){}]", bare) or any(w in ("=", "==", "!=", "+=") for w in words)):
         return None
     out, first = [], True
     for w in words:
         if w.isspace() or w in ("|", "||", "&&", ";"):
             out.append((w, None))
             first = first or not w.isspace()
+        elif first and re.fullmatch(ENV, w):
+            out += argument(w)
+        elif first and w in NON_SHELL_KW:
+            return None
         else:
             out += [(w, "cmd")] if first else argument(w)
             first = False
+    if first:
+        return None
     merged = [out[0]]
     for piece, kind in out[1:]:
         if kind is None and merged[-1][1] is None:
@@ -152,7 +191,7 @@ def argument(word):
         return [(word, "flag")]
     if re.fullmatch(r"\d+(?:\.\d+)?", word):
         return [(word, "num")]
-    return [(word, "path" if "/" in word or re.fullmatch(FILE, word) else None)]
+    return [(word, "path" if "/" in word or "\\" in word or PATH.fullmatch(word) else None)]
 
 
 def stat(line):
@@ -244,9 +283,24 @@ def patch(project, sha, n=PATCH):
 
 
 def find(project, path):
-    if ".." in Path(path).parts:
+    norm = path.replace("\\", "/")
+    p = Path(norm)
+    if ".." in p.parts:
         return None
-    hits = (git(project, "ls-files", "-z", "--", f":(glob)**/{path}") or "").split("\0")
+    if p.is_absolute():
+        root = project.resolve()
+        try:
+            resolved = p.resolve()
+        except OSError:
+            return None
+        if not resolved.is_relative_to(root):
+            return None
+        norm = resolved.relative_to(root).as_posix()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if not norm:
+        return None
+    hits = (git(project, "ls-files", "-z", "--", f":(glob)**/{norm}") or "").split("\0")
     hits = sorted((h for h in hits if h), key=lambda h: (len(h), h))
     return hits[0] if hits else None
 

@@ -24,7 +24,7 @@ SWARM ROOM: you are {me} in room {room}. Talk with the other agents through it:
   setsid timeout 1800 claude -p --permission-mode auto --session-id UUID --output-format stream-json --verbose -- "brief" > W.jsonl 2> W.err &
   codex exec -s workspace-write -o W.md --json -- "brief" > W.jsonl   (follow ups: claude --resume UUID for --session-id UUID, codex exec resume ID "...")
   setsid timeout 1800 gemini --approval-mode yolo -p "brief" --output-format stream-json > W.jsonl 2> W.err &   (agy: agy -p --mode auto --output-format stream-json "brief" > W.jsonl 2> W.err &; resume: --resume ID -p "...")
-  Second choice: agent spawn, replies may reach the manager. Can't launch? Tell @manager and wait for its decision.
+  Second choice: agent spawn, replies may reach the manager. Can't launch? Tell @manager and wait for its decision. Default workers to a lighter/faster model tier unless asked otherwise.
 - Brief in one screen: goal, ETA, done when, files it owns, decisions made, paths, tests first, "rules in FILE". It
   writes a report file (under 300 words: result, commits, observed vs inferred, blockers) and ends. It never posts in
   the room, not even a done line: you read the report and post for it. "Done" is a claim until you see the commit or run.

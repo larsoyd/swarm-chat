@@ -54,6 +54,40 @@ SYNTAX_FG = {"kw": "#c49bd6", "str": "#9fc07f", "com": "#7c8590", "num": "#d7a26
 CHIP_FG = {"cmd": "#f0dcae", "flag": "#ecd0ff", "str": "#bcd9ac", "num": "#f0b0b0", "path": "#b4e4e4",
            "val": "#ecc3ac"}
 SPLIT = re.compile(rf"(@\w+)|({hover.BARE.pattern})|{hover.NAME.pattern}")
+CODE_SPAN = re.compile(r"```([\s\S]*?)```|``(.+?)``|`([^`\n]+)`")
+FENCE_LANGS = frozenset({
+    "python", "py", "js", "javascript", "ts", "typescript", "rust", "rs", "go", "c", "cpp", "java",
+    "ruby", "rb", "bash", "sh", "zsh", "fish", "ps1", "powershell", "sql", "json", "yaml", "yml",
+    "toml", "xml", "html", "css", "md", "markdown", "diff", "patch", "txt", "text",
+})
+
+
+def split_code(text):
+    """Split text into (piece, is_code) tuples for fenced, double, and single backtick spans."""
+    out, last = [], 0
+    for m in CODE_SPAN.finditer(text):
+        if m.start() > last:
+            out.append((text[last:m.start()], False))
+        if m[1] is not None:
+            inner = m[1]
+            if "\n" in inner:
+                head, _, rest = inner.partition("\n")
+                if re.fullmatch(r"[\w.+-]*", head.strip()):
+                    inner = rest
+            else:
+                parts = inner.strip().split(None, 1)
+                if len(parts) == 2 and parts[0].lower() in FENCE_LANGS:
+                    first = parts[1].split(None, 1)[0]
+                    if first in hover.NON_SHELL_KW or first.startswith(("#", "//", "{", "[")):
+                        inner = parts[1]
+            inner = inner.strip("\n")
+        else:
+            inner = m[2] if m[2] is not None else m[3]
+        out.append((inner, True))
+        last = m.end()
+    if last < len(text):
+        out.append((text[last:], False))
+    return out
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
 
@@ -756,6 +790,8 @@ class Chat:
         self.text.tag_configure("code", foreground=CODE, font=self.small_mono)
         for kind, colour in CHIP_FG.items():
             self.text.tag_configure("sh:" + kind, foreground=colour)
+        for kind, colour in SYNTAX_FG.items():
+            self.text.tag_configure("s:" + kind, foreground=colour)
         self.text.tag_configure("linked", underline=True, underlinefg=LINK)
         self.text.bind("<Motion>", self.hovered)
         self.text.tag_bind("ref", "<Button-1>", self.clicked)
@@ -1047,6 +1083,8 @@ class Chat:
         self.text.tag_raise("code")
         for kind in CHIP_FG:
             self.text.tag_raise("sh:" + kind)
+        for kind in SYNTAX_FG:
+            self.text.tag_raise("s:" + kind)
         self.text.tag_raise("sel")
 
     def zoom(self, step):
@@ -1233,15 +1271,30 @@ class Chat:
 
     def say(self, text):
         # @names take the sender's colour once that name is known, like chatterino mentions
-        refs, last, out = self.lookups and self.cfg["code_hover"], 0, []
+        refs = self.lookups and self.cfg["code_hover"]
+        style = self.cfg["code_style"]
+        urls = [m.span() for m in hover.URL.finditer(text)]
+        last, out = 0, []
         for m in SPLIT.finditer(text):
+            if any(a <= m.start() < b for a, b in urls):
+                continue
             if m[1]:
                 tags = ("at", "n:" + lib.ident(m[1][1:]))
-            elif refs and (m[2] or m[0] in self.names):
+            elif m[2] or (refs and m[0] in self.names):
                 token = m[0]
-                got = [hover.bare_refs(token)[0][2]] if m[2] else []
-                got += [hover.name_ref(token)] if token in self.names else []
-                tags = ("ref",) + (("linked",) if self.lookups.request(token, got) else ())
+                bare = hover.bare_refs(token)[0][2] if m[2] else None
+                tags = ()
+                if style and bare and bare[0] == "file" and hover.is_file_like(bare[1]):
+                    tags += ("sh:path",)
+                if refs and (m[2] or token in self.names):
+                    got = [bare] if bare else []
+                    got += [hover.name_ref(token)] if token in self.names else []
+                    found = self.lookups.request(token, got)
+                    tags += ("ref",) + (("linked",) if found else ())
+                    if style and found and found[0] == "file" and "sh:path" not in tags:
+                        tags += ("sh:path",)
+                if not tags:
+                    continue
             else:
                 continue
             out += [(text[last:m.start()], ()), (m[0], tags)]
@@ -1404,12 +1457,13 @@ class Chat:
 
     def pieces(self, text):
         # a message body as (text or image, tags), shared by chat rows and the mention hover
-        parts = re.split(r"`([^`\n]+)`", text) if self.cfg["code_style"] else [text]
+        spans = split_code(text) if self.cfg["code_style"] else [(text, False)]
         on = self.lookups and self.cfg["code_hover"]
-        self.names = hover.bare_names(" ".join(parts[::2]), self.emotes.codes, self.cfg["bare_names"]) if on else []
+        plain_text = " ".join(part for part, is_code in spans if not is_code)
+        self.names = hover.bare_names(plain_text, self.emotes.codes, self.cfg["bare_names"]) if on else []
         out = []
-        for i, part in enumerate(parts):
-            out += self.code(part) if i % 2 else self.plain(part)
+        for part, is_code in spans:
+            out += self.code(part) if is_code else self.plain(part)
         return [p for p in out if p[0] != ""]
 
     def emit(self, pieces, row):
@@ -1421,18 +1475,32 @@ class Chat:
                 self.text.tag_add(row[0], "end-2c")
 
     def code(self, part):
-        refs = hover.candidates(part) if self.lookups and self.cfg["code_hover"] else []
+        cands = hover.candidates(part)
+        refs = cands if self.lookups and self.cfg["code_hover"] else []
         if refs:
             self.lookups.request(part, refs)
         tags = ("code",) + (("ref",) if refs else ())
-        pieces = hover.shell(part) or [(part, None)]
-        return [(piece, tags + (("sh:" + kind,) if kind else ())) for piece, kind in pieces]
+        pieces = hover.shell(part)
+        if pieces is not None:
+            return [(piece, tags + (("sh:" + kind,) if kind else ())) for piece, kind in pieces]
+        if not cands:
+            pieces = []
+            for i, line in enumerate(part.split("\n")):
+                if i:
+                    pieces.append(("\n", None))
+                pieces += hover.syntax(line)
+            return [(piece, tags + (("s:" + kind,) if kind else ())) for piece, kind in pieces]
+        return [(part, tags)]
 
     def linked(self, token):
+        got = self.lookups.found.get(token)
+        add_path = self.cfg["code_style"] and got and got[0] == "file"
         ranges = self.text.tag_ranges("ref")
         for a, b in zip(ranges[::2], ranges[1::2]):
             if self.text.get(a, b) == token and "code" not in self.text.tag_names(a):
                 self.text.tag_add("linked", a, b)
+                if add_path:
+                    self.text.tag_add("sh:path", a, b)
 
     def under(self, e):
         t = self.text
@@ -1548,6 +1616,10 @@ class Chat:
         t.tag_configure("code", foreground=CODE, font=self.small_mono)
         for kind, colour in CHIP_FG.items():
             t.tag_configure("sh:" + kind, foreground=colour)
+            t.tag_raise("sh:" + kind)
+        for kind, colour in SYNTAX_FG.items():
+            t.tag_configure("s:" + kind, foreground=colour)
+            t.tag_raise("s:" + kind)
         for _, tags in row:
             for name in (n[2:] for n in tags if n.startswith("n:")):
                 if name in self.colours:

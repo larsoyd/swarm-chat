@@ -2627,6 +2627,149 @@ class TestHover(unittest.TestCase):
         self.assertEqual(self.h.lookup(d, self.h.candidates("lex.py"))[1], "src/lex.py")
         self.assertEqual(self.h.lookup(d, self.h.candidates("x/lex.py"))[1], "src/deep/x/lex.py")
 
+    def test_bare_refs_dotfiles_hyphens_deep_paths_and_punctuation(self):
+        self.assertEqual(self.bare("my-file.py a-b/c-d/e-f/deep-file.py:12-34 pre-commit.yaml"),
+                         [("my-file.py", ("file", "my-file.py", 0, 0)),
+                          ("a-b/c-d/e-f/deep-file.py:12-34", ("file", "a-b/c-d/e-f/deep-file.py", 12, 34)),
+                          ("pre-commit.yaml", ("file", "pre-commit.yaml", 0, 0))])
+        self.assertEqual(self.bare('(chat.py), [src/lex.py:3-9]; "notes.md" \'hover.py\' chat.py! chat.py?'),
+                         [("chat.py", ("file", "chat.py", 0, 0)),
+                          ("src/lex.py:3-9", ("file", "src/lex.py", 3, 9)),
+                          ("notes.md", ("file", "notes.md", 0, 0)),
+                          ("hover.py", ("file", "hover.py", 0, 0)),
+                          ("chat.py", ("file", "chat.py", 0, 0)),
+                          ("chat.py", ("file", "chat.py", 0, 0))])
+        self.assertEqual(self.bare("file:chat.py:42"), [("chat.py:42", ("file", "chat.py", 42, 42))])
+        self.assertEqual(self.bare(".env.local .eslintrc.json src/.env.local .github/workflows/ci.yml"),
+                         [(".env.local", ("file", ".env.local", 0, 0)),
+                          (".eslintrc.json", ("file", ".eslintrc.json", 0, 0)),
+                          ("src/.env.local", ("file", "src/.env.local", 0, 0)),
+                          (".github/workflows/ci.yml", ("file", ".github/workflows/ci.yml", 0, 0))])
+        self.assertEqual(self.bare("app.properties Localizable.xcstrings archive.7z"),
+                         [("app.properties", ("file", "app.properties", 0, 0)),
+                          ("Localizable.xcstrings", ("file", "Localizable.xcstrings", 0, 0)),
+                          ("archive.7z", ("file", "archive.7z", 0, 0))])
+        self.assertEqual(self.bare(r"/opt/proj/chat.py:10 src\lex.py:5 dist\swarm.exe"),
+                         [("/opt/proj/chat.py:10", ("file", "/opt/proj/chat.py", 10, 10)),
+                          (r"src\lex.py:5", ("file", r"src\lex.py", 5, 5)),
+                          (r"dist\swarm.exe", ("file", r"dist\swarm.exe", 0, 0))])
+        self.assertEqual(self.bare("main.zig docs.mdx nb.ipynb data.sqlite archive.tar.zst"),
+                         [("main.zig", ("file", "main.zig", 0, 0)),
+                          ("docs.mdx", ("file", "docs.mdx", 0, 0)),
+                          ("nb.ipynb", ("file", "nb.ipynb", 0, 0)),
+                          ("data.sqlite", ("file", "data.sqlite", 0, 0)),
+                          ("archive.tar.zst", ("file", "archive.tar.zst", 0, 0))])
+        self.assertEqual(self.bare("see www.example.com/a.py and git@github.com:larsoyd/swarm-chat.git"), [])
+        self.assertEqual(self.bare("c++.cpp"), [], "plus before dot does not trigger a dotfile match")
+
+    def test_bare_names_take_calls_with_literal_and_dotted_args(self):
+        got = self.h.bare_names('call foo("x"), bar(a=1), and baz(x.y)', set(), 6)
+        self.assertEqual(got, ['foo("x")', "bar(a=1)", "baz(x.y)"])
+        self.assertEqual(self.h.name_ref("baz(x.y)"), ("ident", "baz"))
+
+    def test_code_candidates_dotfiles_and_paths(self):
+        c = self.h.candidates
+        for name in (".gitignore", ".env", ".env.local", "src/.env.local", ".github/CODEOWNERS",
+                     "app.properties", "archive.7z"):
+            with self.subTest(name=name):
+                self.assertIn(("file", name, 0, 0), c(name))
+        self.assertEqual(c("a-b/c-d/deep-file.py:10-20"), [("file", "a-b/c-d/deep-file.py", 10, 20)])
+        self.assertEqual(c("/tmp/foo/bar.py:5"), [("file", "/tmp/foo/bar.py", 5, 5)])
+        self.assertEqual(c(r"src\lex.py:12"), [("file", r"src\lex.py", 12, 12)])
+
+    def test_shell_chip_paths_lines_and_dotfiles(self):
+        sh = self.h.shell
+        self.assertEqual(sh("cat .gitignore .env.local"),
+                         [("cat", "cmd"), (" ", None), (".gitignore", "path"), (" ", None), (".env.local", "path")])
+        self.assertEqual(sh("rg foo hover.py:15 test_swarm.py:10-20"),
+                         [("rg", "cmd"), (" foo ", None), ("hover.py:15", "path"), (" ", None),
+                          ("test_swarm.py:10-20", "path")])
+        self.assertEqual(sh("python3 a-b/c-d/run-test.py"),
+                         [("python3", "cmd"), (" ", None), ("a-b/c-d/run-test.py", "path")])
+        self.assertEqual(sh("SWARM_ROOT=/tmp/r python3 test_swarm.py"),
+                         [("SWARM_ROOT=", None), ("/tmp/r", "val"), (" ", None), ("python3", "cmd"), (" ", None),
+                          ("test_swarm.py", "path")])
+        self.assertEqual(sh(r"dist\swarm.exe --room r"),
+                         [(r"dist\swarm.exe", "cmd"), (" ", None), ("--room", "flag"), (" r", None)])
+
+    def test_shell_chip_rejects_keywords_and_multiline(self):
+        for code in ("import sys", "from x import y", "return True", "class Foo:",
+                     "import os\nimport sys", "git status\ngit diff"):
+            with self.subTest(code=code):
+                self.assertIsNone(self.h.shell(code))
+
+    def test_find_dot_slash_and_dotfiles(self):
+        d, _ = self.repo()
+        (d / ".gitignore").write_text("*.pyc\n")
+        (d / ".env.local").write_text("KEY=1\n")
+        (d / "a-b" / "c-d").mkdir(parents=True)
+        (d / "a-b" / "c-d" / "deep-file.py").write_text("x = 1\n")
+        subprocess.run(["git", "-C", str(d), "add", "."], check=True, timeout=10)
+        self.assertEqual(self.h.find(d, "./src/lex.py"), "src/lex.py")
+        self.assertEqual(self.h.find(d, str(d / "src" / "lex.py")), "src/lex.py")
+        self.assertEqual(self.h.find(d, ".gitignore"), ".gitignore")
+        self.assertEqual(self.h.find(d, ".env.local"), ".env.local")
+        self.assertEqual(self.h.find(d, "deep-file.py"), "a-b/c-d/deep-file.py")
+
+
+class TestChatSyntax(unittest.TestCase):
+    def fake_chat(self, lookups=None, **cfg_over):
+        import chat
+        import settings
+        c = chat.Chat.__new__(chat.Chat)
+        c.cfg = {**settings.DEFAULTS, **cfg_over}
+        c.emotes = types.SimpleNamespace(codes=set())
+        c.lookups = lookups
+        c.names = []
+        return c
+
+    def test_split_code_handles_fences_double_and_single_backticks(self):
+        import chat
+        self.assertEqual(chat.split_code("see `chat.py` and ``a `b` c``"),
+                         [("see ", False), ("chat.py", True), (" and ", False), ("a `b` c", True)])
+        self.assertEqual(chat.split_code("run:\n```python\ndef f(x):\n    return 1\n```\ndone"),
+                         [("run:\n", False), ("def f(x):\n    return 1", True), ("\ndone", False)])
+        self.assertEqual(chat.split_code("inline ```x = 1``` and `` alone"),
+                         [("inline ", False), ("x = 1", True), (" and `` alone", False)])
+
+    def test_pieces_bare_files_without_lookups(self):
+        c = self.fake_chat()
+        got = c.pieces("see chat.py, (hover.py), .gitignore, .env.local, and a-b/c-d/deep-file.py:10-20")
+        styled = [(text, tags) for text, tags in got if tags]
+        self.assertEqual(styled, [("chat.py", ("sh:path",)), ("hover.py", ("sh:path",)),
+                                  (".gitignore", ("sh:path",)), (".env.local", ("sh:path",)),
+                                  ("a-b/c-d/deep-file.py:10-20", ("sh:path",))])
+        plain = c.pieces("visit https://x.org/a.py www.example.com/a.py git@github.com:o/r.git self.post a/b")
+        self.assertTrue(all(tags == () for _, tags in plain), plain)
+
+    def test_pieces_bare_vs_backticked_and_code_chips(self):
+        seen = []
+        class StubLookups:
+            def request(self, token, refs):
+                seen.append((token, refs))
+                return ("file", token) if token in ("chat.py", "src/Makefile") else None
+
+        c = self.fake_chat(lookups=StubLookups())
+        got = c.pieces("bare chat.py src/Makefile vs `src/lex.py:20` `src/Makefile` `def f(x): return 42`")
+        by_text = {}
+        for text, tags in got:
+            by_text.setdefault(text, []).append(tags)
+        self.assertEqual(by_text["chat.py"], [("sh:path", "ref", "linked")])
+        self.assertNotIn("src/Makefile", [t for t, tags in got if "sh:path" in tags])
+        self.assertIn(("code", "ref"), by_text["src/lex.py:20"])
+        self.assertIn(("code", "ref"), by_text["src/Makefile"])
+        self.assertEqual(by_text["def"], [("code", "s:kw")])
+        self.assertEqual(by_text["f"], [("code", "s:name")])
+        self.assertEqual(by_text["return"], [("code", "s:kw")])
+        self.assertEqual(by_text["42"], [("code", "s:num")])
+        fenced = c.pieces("```python\nimport sys\ndef g():\n    return 1\n```")
+        self.assertIn(("import", ("code", "s:kw")), fenced)
+        self.assertIn(("def", ("code", "s:kw")), fenced)
+        self.assertIn(("g", ("code", "s:name")), fenced)
+        self.assertFalse(any("sh:cmd" in tags for _, tags in fenced), fenced)
+        off = self.fake_chat(code_style=False)
+        self.assertEqual(off.pieces("`chat.py` and hover.py"), [("`chat.py` and hover.py", ())])
+
 
 class TestBadges(unittest.TestCase):
     def test_job_badges(self):
@@ -4827,6 +4970,32 @@ class TestWindow(unittest.TestCase):
         # exact here, the name colour can sit near a chip colour
         self.assertEqual([count(bands[2], k, 0) for k in ("cmd", "flag", "path")], [0, 0, 0],
                          "ident and file ref plain")
+        self.assertNotIn("Traceback", self.wlog())
+
+    def test_bare_files_fences_and_syntax_chips(self):
+        import chat
+        plain = Path(tempfile.mkdtemp(prefix="swarm-plain-"))
+        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        self.start(cwd=plain)
+        self.post("ada", "see chat.py and .gitignore")
+        self.post("bix", "run `def tokenize(s): return 42`")
+        self.post("cog", "check ``a `b` c`` and `src/lex.py:20`")
+        self.post("dee", "```class Foo: return True```")
+        self.post("eve", "visit https://x.org/a.py today")
+        wait_for(lambda: "shown eve:" in self.wlog(), 10, "rows")
+        time.sleep(0.5)
+        im = self.shot(str(Path(SHOT).with_name("swarm-syntax-chips.png")))
+        px, bands = im.load(), self.bands(im)
+        count = lambda b, colour, tol=12: sum(near(px[x, y], colour, tol)
+                                              for x in range(100, 700) for y in range(b[0], b[1]))
+        self.assertGreater(count(bands[0], chat.CHIP_FG["path"]), 5, "bare file and dotfile coloured without repo")
+        self.assertEqual(count(bands[0], chat.LINK, 0), 0, "unlinked bare files are not underlined without repo")
+        self.assertGreater(count(bands[1], chat.SYNTAX_FG["kw"]), 5, "syntax keyword coloured in code chip")
+        self.assertGreater(count(bands[1], chat.SYNTAX_FG["name"]), 5, "syntax name coloured in code chip")
+        self.assertGreater(count(bands[2], chat.CODE), 5, "double-backtick chip and file chip styled")
+        self.assertGreater(count(bands[3], chat.SYNTAX_FG["kw"]), 5, "triple-backtick keywords coloured")
+        self.assertEqual(count(bands[3], chat.CHIP_FG["cmd"], 0), 0, "triple-backtick class not treated as shell cmd")
+        self.assertEqual(count(bands[4], chat.CHIP_FG["path"], 0), 0, "url path not styled as file")
         self.assertNotIn("Traceback", self.wlog())
 
     def test_code_chip_sits_inside_the_text_line(self):

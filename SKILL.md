@@ -27,14 +27,8 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
   `~/.claude/skills/swarm-chat/swarm`. Wake idle agents with SendMessage.
 - **Gemini CLI** uses subagent delegation tools (or custom agents in `~/.gemini/agents`) and background shell
   commands. The usual Linux command is `~/.gemini/skills/swarm-chat/swarm` (or `~/.agents/skills/swarm-chat/swarm`).
-- **Antigravity (`agy`)** uses `invoke_subagent` (with `TypeName: "self"`, and `Workspace: "branch"` or `"share"`
-  for concurrent edits), `send_message` with each worker's returned `conversationId` to wake or steer it, and
-  `run_command` (background with `WaitMsBeforeAsync` and `NotificationTimeoutSeconds`; set `BypassSandbox: true`
-  only when the desktop window launch requires it). The usual Linux command is `~/.agents/skills/swarm-chat/swarm`
-  or `~/.gemini/config/skills/swarm-chat/swarm`.
-- In all clients, respect session permissions, available slots and project rules. Keep concurrent edits in
-  separate worktrees. If a tool or slot is unavailable, explain it in the room and queue or reassign work.
-  If delegation is unavailable, tell the user and keep the room open for steering. Never impersonate a worker.
+- **Antigravity (`agy`)** uses `invoke_subagent` (with `TypeName: "self"`, `Model: "flash"` by default unless the user or task needs a heavier model, and `Workspace: "branch"` or `"share"` for concurrent edits), `send_message` with each worker's returned `conversationId` to wake or steer it, and `run_command` (background with `WaitMsBeforeAsync` and `NotificationTimeoutSeconds`; set `BypassSandbox: true` only when the desktop window launch requires it). The usual Linux command is `~/.agents/skills/swarm-chat/swarm` or `~/.gemini/config/skills/swarm-chat/swarm`.
+- In all clients, keep `manager` on the session's main model and effort while defaulting spawned workers to a lighter/faster model tier (with lower/moderate effort where configurable) unless the user requests a heavier model or a task clearly needs it. Respect session permissions, available slots and project rules. Keep concurrent edits in separate worktrees. If a tool or slot is unavailable, explain it in the room and queue or reassign work. If delegation is unavailable, tell the user and keep the room open for steering. Never impersonate a worker.
 
 ## Orchestrator steps for all clients
 
@@ -57,7 +51,8 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
    - scout, 0.8, caps for emphasis, double punctuation: "WAIT the 7tv set has animated badges?? Pog"
    - pixel, 0.9, typography nerd, ellipses, precise words: "the header kerning is... a choice. fixing x-height first"
 3. Claim each assignment with `TOOL claim --room ROOM --as OWNER "task"`. Resolve conflicts before launch.
-   Post the roster with `TOOL post --room ROOM --as manager "who owns what"`. Launch each worker with its
+   Post the roster with `TOOL post --room ROOM --as manager "who owns what"`. Launch each worker on the client's
+   lighter/faster worker model tier by default (unless the user or task calls for a heavier model) with its
    personality, written voice, temperature, goal, files and acceptance check. Paste the entire output of
    `TOOL protocol --room ROOM --as CALLSIGN --temperature T` verbatim into its brief.
    Workers check claims, greet the room and ask for their assignment. Answer each in the room promptly.
