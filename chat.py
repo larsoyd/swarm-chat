@@ -71,40 +71,47 @@ POWERSHELL = (r"""\$[A-Za-z_]\w*\s*=\s*(?:"[^"\n`]*"|'[^'\n`]*')"""
               r"|\[\w+(?:\.\w+)*\]::\w+\((?:[^()\n`]|\([^()\n`]*\))*\)")
 APPLESCRIPT = (r"\bset (?:the )?[\w ]+ to \([^\n`«]*«class [^«»\n`]{4}»\)"
                r"|«class [^«»\n`]{4}»|\bon run \w+\b")
-COMMAND = r"\b[\w.-]+\.exe(?: +-+[A-Za-z][\w-]*)+"
+COMMAND = r"""\b[\w.-]+\.exe(?: +-+[A-Za-z][\w-]*(?: +(?:"[^"\n`]*"|'[^'\n`]*'))?)+"""
 CODE_SPAN = re.compile(r"```([\s\S]*?)```|``(.+?)``|`([^`\n]+)`|" + "|".join((POWERSHELL, APPLESCRIPT, COMMAND)))
 FENCE_LANGS = frozenset({
-    "python", "py", "js", "javascript", "ts", "typescript", "rust", "rs", "go", "c", "cpp", "java",
-    "ruby", "rb", "bash", "sh", "zsh", "fish", "ps1", "powershell", "sql", "json", "yaml", "yml",
-    "toml", "xml", "html", "css", "md", "markdown", "diff", "patch", "txt", "text",
+    "python", "py", "js", "javascript", "ts", "typescript", "rust", "rs", "go", "c", "cpp", "c++",
+    "cs", "c#", "csharp", "java", "ruby", "rb", "bash", "sh", "zsh", "fish", "ps1", "powershell",
+    "sql", "json", "yaml", "yml", "toml", "xml", "html", "css", "md", "markdown", "diff", "patch",
+    "txt", "text",
 })
 
 
-def split_code(text):
-    """Split text into (piece, is_code) tuples for backticks and recognizable inline commands."""
+def split_spans(text):
+    """Split text into (piece, is_code, lang) tuples for backticks and recognizable inline commands."""
     out, last = [], 0
 
-    def add(piece, is_code):
+    def add(piece, is_code, lang=None):
         if not is_code and out and not out[-1][1]:
-            out[-1] = (out[-1][0] + piece, False)
+            out[-1] = (out[-1][0] + piece, False, None)
         else:
-            out.append((piece, is_code))
+            out.append((piece, is_code, lang))
 
     for m in CODE_SPAN.finditer(text):
         if m.start() > last:
             add(text[last:m.start()], False)
-        code = True
+        code, lang = True, None
         if m[1] is not None:
             inner = m[1]
             if "\n" in inner:
                 head, _, rest = inner.partition("\n")
                 if re.fullmatch(r"[\w.+-]*", head.strip()):
+                    lang = head.strip().lower() or None
                     inner = rest
             else:
                 parts = inner.strip().split(None, 1)
                 if len(parts) == 2 and parts[0].lower() in FENCE_LANGS:
+                    tag = parts[0].lower()
                     first = parts[1].split(None, 1)[0]
-                    if first in hover.NON_SHELL_KW or first.startswith(("#", "//", "{", "[")):
+                    if (tag not in {"go", "c"}
+                            or first in hover.NON_SHELL_KW
+                            or first.startswith(("#", "//", "{", "["))
+                            or re.search(r"[=();<>]", parts[1])):
+                        lang = tag
                         inner = parts[1]
             inner = inner.strip("\n")
         elif m[2] is not None:
@@ -113,11 +120,16 @@ def split_code(text):
             inner = m[3] or m[0]
             if re.fullmatch(r"@\w+", inner):
                 code = False
-        add(inner, code)
+        add(inner, code, lang)
         last = m.end()
     if last < len(text):
         add(text[last:], False)
     return out
+
+
+def split_code(text):
+    """Split text into (piece, is_code) tuples for backticks and recognizable inline commands."""
+    return [(piece, is_code) for piece, is_code, _ in split_spans(text)]
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"
 
@@ -193,8 +205,12 @@ def icons():
 
 # options whose values are badges, mapped to the badge each value wears
 BADGE_CHOICES = {"boss_badge": "{}", "boss_clanker": "clanker-{}"}
-# text options that hold a file path get a browse button with these file types
-PICK_FILES = {"boss_clanker_image": [("PNG images", "*.png"), ("All files", "*")]}
+# text options and pickers that hold a file path get a browse dialog with these file types
+PICK_FILES = {
+    "boss_clanker_image": [("PNG images", "*.png"), ("All files", "*")],
+    "attach_image": [("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"), ("All files", "*")],
+}
+PICK_TITLES = {"attach_image": "Attach image"}
 # the portal file chooser stays open this long before the pick counts as cancelled
 PICK_SECS = 1800
 # the portal answers only the connection that asked, so one process subscribes, calls and waits
@@ -212,7 +228,7 @@ path = f"/org/freedesktop/portal/desktop/request/{bus.get_unique_name()[1:].repl
 loop, got = GLib.MainLoop(), []
 bus.signal_subscribe(None, "org.freedesktop.portal.Request", "Response", path, None, 0,
                      lambda *a: got.extend(a[5].unpack()) or loop.quit())
-filters = [(name, [(0, glob)]) for name, glob in types]
+filters = [(name, [(0, pattern) for pattern in glob.split()]) for name, glob in types]
 opts = {"handle_token": GLib.Variant("s", token), "filters": GLib.Variant("a(sa(us))", filters),
         "current_filter": GLib.Variant("(sa(us))", filters[0]), "modal": GLib.Variant("b", True)}
 try:
@@ -256,8 +272,9 @@ def window_id(win):
 
 def pick_file(key, parent):
     # the picked paths, empty on cancel, None when the tk dialog has to ask instead
+    title = PICK_TITLES.get(key) or settings.SPEC[key][2]
     try:
-        proc = lib.spawn(["/usr/bin/python3", "-I", "-c", PICK_HELPER, parent, settings.SPEC[key][2],
+        proc = lib.spawn(["/usr/bin/python3", "-I", "-c", PICK_HELPER, parent, title,
                           json.dumps(PICK_FILES[key])], PICK_SECS, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True)
         out, err = proc.communicate()
@@ -268,6 +285,40 @@ def pick_file(key, parent):
     why = f" why={' '.join(err.split())[-200:]!r}" if code not in (0, 1) else ""
     log(f"browse kind=portal key={key} code={code} path={paths[0] if paths else ''}{why}")
     return paths if code in (0, 1) else None
+
+
+def pick_with_fallback(win, key, on_picked, on_done=None):
+    """Open the native portal file picker off the UI thread, falling back to Tk if unavailable."""
+    def wait(done):
+        if not win.winfo_exists():
+            return
+        try:
+            paths = done.get_nowait()
+        except queue.Empty:
+            win.after(100, wait, done)
+            return
+        ask(paths)
+
+    def ask(paths):
+        if not win.winfo_exists():
+            return
+        # the tk dialog only when no portal answered, a cancel there leaves the caller alone
+        if paths is None:
+            title = PICK_TITLES.get(key)
+            kw = {"parent": win, "filetypes": PICK_FILES[key], **({"title": title} if title else {})}
+            path = filedialog.askopenfilename(**kw)
+            log(f"browse kind=tk key={key} path={path}")
+            paths = [path] if path else []
+        if paths:
+            on_picked(paths[0])
+        if on_done:
+            on_done()
+
+    if lib.WINDOWS or lib.MACOS:
+        return ask(None)
+    done, parent = queue.Queue(), window_id(win)
+    threading.Thread(target=lambda: done.put(pick_file(key, parent)), daemon=True).start()
+    wait(done)
 
 
 def at_hits(query, recent):
@@ -740,30 +791,9 @@ class Options:
         return box
 
     def browse(self, row, key, var):
-        def pick():
-            if lib.WINDOWS or lib.MACOS:
-                return ask(None)
-            done, parent = queue.Queue(), window_id(self.win)
-            threading.Thread(target=lambda: done.put(pick_file(key, parent)), daemon=True).start()
-            wait(done)
-
-        def wait(done):
-            try:
-                paths = done.get_nowait()
-            except queue.Empty:
-                self.win.after(100, wait, done)
-                return
-            ask(paths)
-
-        def ask(paths):
-            # the tk dialog only when no portal answered, a cancel there leaves the path alone
-            if paths is None:
-                path = filedialog.askopenfilename(parent=self.win, filetypes=PICK_FILES[key])
-                log(f"browse kind=tk key={key} path={path}")
-                paths = [path] if path else []
-            if paths:
-                var.set(paths[0])
-        return tk.Button(row, text="Browse...", command=pick, bg=INPUT, fg=FG, font=self.font, relief="flat",
+        return tk.Button(row, text="Browse...",
+                         command=lambda: pick_with_fallback(self.win, key, var.set),
+                         bg=INPUT, fg=FG, font=self.font, relief="flat",
                          activebackground=PICKED, activeforeground=FG, highlightthickness=1,
                          highlightbackground=BORDER, borderwidth=0)
 
@@ -1006,12 +1036,7 @@ class Chat:
             e.delete("insert", f"insert+{len(re.match(r'\s*\S*\s*', e.get('insert', 'end-1c'))[0])}c")
 
     def choose_image(self):
-        path = filedialog.askopenfilename(parent=self.tk, title="Attach image",
-                                          filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"),
-                                                     ("All files", "*")])
-        if path:
-            self.attach_image(path)
-        self.entry.focus_set()
+        pick_with_fallback(self.tk, "attach_image", self.attach_image, on_done=self.entry.focus_set)
 
     def attach_image(self, source):
         from PIL import Image, ImageTk
@@ -1571,13 +1596,13 @@ class Chat:
 
     def pieces(self, text):
         # a message body as (text or image, tags), shared by chat rows and the mention hover
-        spans = split_code(text) if self.cfg["code_style"] else [(text, False)]
+        spans = split_spans(text) if self.cfg["code_style"] else [(text, False, None)]
         on = self.lookups and self.cfg["code_hover"]
-        plain_text = " ".join(part for part, is_code in spans if not is_code)
+        plain_text = " ".join(part for part, is_code, _ in spans if not is_code)
         self.names = hover.bare_names(plain_text, self.emotes.codes, self.cfg["bare_names"]) if on else []
         out = []
-        for part, is_code in spans:
-            out += self.code(part) if is_code else self.plain(part)
+        for part, is_code, lang in spans:
+            out += self.code(part, lang) if is_code else self.plain(part)
         return [p for p in out if p[0] != ""]
 
     def emit(self, pieces, row):
@@ -1588,23 +1613,23 @@ class Chat:
                 self.text.image_create("end", image=piece, align=INLINE)
                 self.text.tag_add(row[0], "end-2c")
 
-    def code(self, part):
+    def code(self, part, lang=None):
         cands = hover.candidates(part)
         refs = cands if self.lookups and self.cfg["code_hover"] else []
         if refs:
             self.lookups.request(part, refs)
         tags = ("code",) + (("ref",) if refs else ())
-        pieces = hover.shell(part)
-        if pieces is not None:
-            return [(piece, tags + (("sh:" + kind,) if kind else ())) for piece, kind in pieces]
-        if not cands:
-            pieces = []
-            for i, line in enumerate(part.split("\n")):
-                if i:
-                    pieces.append(("\n", None))
-                pieces += hover.syntax(line)
-            return [(piece, tags + (("s:" + kind,) if kind else ())) for piece, kind in pieces]
-        return [(part, tags)]
+        if hover.URL.fullmatch(part):
+            return [(part, tags)]
+        if lang in (None, "sh", "bash", "zsh", "fish"):
+            pieces = hover.shell(part)
+            if pieces is not None:
+                return [(piece, tags + (("sh:" + kind,) if kind else ())) for piece, kind in pieces]
+        if lang is None and cands and cands[0][0] in ("file", "commit"):
+            return [(part, tags)]
+        eff_lang = lang or hover.detect_lang(part)
+        pieces = hover.syntax(part, lang=eff_lang)
+        return [(piece, tags + (("s:" + kind,) if kind else ())) for piece, kind in pieces]
 
     def linked(self, token):
         got = self.lookups.found.get(token)
@@ -1710,9 +1735,13 @@ class Chat:
         room = (self.tk.winfo_screenwidth() - 2 * 16 - 20) // self.small_mono.measure("0")
         cols = min(CODE_WRAP, room, max([len(title)] + [gutter + 2 * bool(gutter) + len(line) for _, line, _ in rows]))
         lines = [[(hover.clip(title, cols), ("dim",))]]
-        for g, line, hot in rows:
-            text = hover.clip(line, cols - gutter - 2 * bool(gutter))
-            colours = hover.stat(text) if kind == "commit" else hover.syntax(text)
+        limit = cols - gutter - 2 * bool(gutter)
+        filename = title.rsplit(":", 1)[0] if kind in ("file", "def") else None
+        highlighted = ([hover.stat(hover.clip(line, limit)) for _, line, _ in rows]
+                       if kind == "commit" else
+                       [hover.clip_segments(segs, limit)
+                        for segs in hover.syntax_lines([line for _, line, _ in rows], filename=filename)])
+        for (g, _line, hot), colours in zip(rows, highlighted):
             lines.append([(g.rjust(gutter) + "  " if gutter else "", ("dim",))] +
                          [(piece, ("hot",) * hot + (("s:" + c,) if c else ())) for piece, c in colours])
         info = f"ref={key[1]} kind={kind} title={title} lines={len(rows)} font={self.small_mono.cget('size')}"

@@ -137,6 +137,20 @@ def room_dir(room):
     return d
 
 
+_CODE_SPAN = re.compile(r"```[\s\S]*?```|``.*?``|`[^`\n]+`")
+_MARKDOWN_STYLE = re.compile(r"\*\*[^*\n]+\*\*|(?:^|\s)#{1,6}\s+\S")
+
+
+def style_error(text):
+    """Return a refusal reason when chat prose contains em dashes or markdown formatting."""
+    prose = _CODE_SPAN.sub("", text)
+    if "\u2014" in prose or " \u2013 " in prose:
+        return "em dashes are banned in chat; use short separate lines or periods"
+    if _MARKDOWN_STYLE.search(prose):
+        return "no markdown bold or headings in chat; write plain Twitch lines"
+    return None
+
+
 def chunks(text):
     while len(text) > MAX_TEXT:
         cut = text.rfind(" ", 0, MAX_TEXT + 1)

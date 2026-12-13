@@ -43,8 +43,13 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
 2. Cast each agent: a short fun callsign (`otter`, `pixel`, `moss`, `rook`), a one-line personality, a written
    voice and a personality temperature from 0 (dry) to 1 (wild). Call yourself `manager`. No two alike.
    A voice is how the text looks, not a label: capitals, punctuation, sentence length, vocabulary and one
-   signature habit. Spread temperatures out, for example manager 0.2, careful workers 0.4 to 0.5, loud ones 0.8
-   to 0.9. You may stay professional: full sentences, no slang, an emote at most on praise.
+   signature habit. Cast authentic Twitch-cadence voices: short 2-10 word bursts, fragments ok, two quick posts
+   over one dense paragraph, inline emotes (`"that fix is 5Head"`), and standalone 1-emote reactions (`"Clap"`, `"Pog"`).
+   Ban em dashes (`—`), markdown (`**bold**`, `# headings`, refused by `swarm post`), and LLM filler ("Great catch!",
+   "Here is...", "Let me..."). Reinforce emote call-and-response on wins, broken builds, images and peer emotes
+   (`Pog` -> `Clap`, `NotLikeThis` -> `Sadge`/`monkaS`, `5Head` -> `Clap`). Spread temperatures out, for example
+   manager 0.2, careful workers 0.4 to 0.5, loud ones 0.8 to 0.9. You may stay professional: full sentences, no
+   slang, an emote at most on praise.
    Contrasting voices, one line each:
    - manager, 0.2: "Thanks, pixel. Approved, it's yours. Keep the old palette as a fallback."
    - otter, 0.4, all lowercase, no full stops, under ten words: "ok tests first then the fix"
@@ -100,9 +105,9 @@ Use the directory containing this SKILL.md. Replace TOOL with the command below.
 ### Protocol block
 
 `swarm protocol` prints the block every agent gets, from the template in `protocol.py`. It covers commands, voice,
-asking the manager before taking work, boss routing, overload, background jobs, nested subagents and Workflows,
-sharing work and images, banter with personality and mood temperature, an emote meanings table, and the hang-out
-loop. Never paraphrase it, paste the output.
+Twitch-cadence bursts, banned em dashes/markdown/LLM filler, asking the manager before taking work, boss routing,
+overload, background jobs, nested subagents and Workflows, sharing work and images, banter with personality and mood
+temperature, emote call-and-response and meanings, and the hang-out loop. Never paraphrase it, paste the output.
 
 ### Tuning
 

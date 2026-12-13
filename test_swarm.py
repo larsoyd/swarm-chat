@@ -507,6 +507,36 @@ class TestCli(RoomCase):
             want = Path(f"/tmp/claude-{os.getuid()}/swarm")
         self.assertEqual(Path(out), want)
 
+    def test_post_refuses_em_dashes_and_markdown_outside_code(self):
+        em_err = "em dashes are banned in chat; use short separate lines or periods"
+        md_err = "no markdown bold or headings in chat; write plain Twitch lines"
+        bad = [
+            ("one \u2014 two", em_err),
+            ("one \u2013 two", em_err),
+            ("look **here** now", md_err),
+            ("# Heading", md_err),
+            ("hey ## section", md_err),
+        ]
+        for text, want in bad:
+            r = run("post", "--room", self.room, "--as", "otter", text, env=self.env)
+            self.assertNotEqual(r.returncode, 0, text)
+            self.assertIn(f"refused: {want}", r.stderr, text)
+        self.assertEqual(self.chat(), [])
+
+        good = [
+            "use `a\u2014b` and `# c`",
+            "try ``**bold**`` or ``a \u2013 b`` here",
+            "check\n```\na \u2014 b\n# heading\n**bold**\n```\nworks",
+            "fixed #42 in lines 1\u20133",
+            "that fix is 5Head",
+        ]
+        for text in good:
+            r = run("post", "--room", self.room, "--as", "otter", text, env=self.env)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), text)
+        self.assertEqual(len(self.chat()), len(good))
+        self.boss_says("boss \u2014 can still **post** # anything")
+        self.assertEqual(len(self.chat()), len(good) + 1)
+
 
 class TestMacOS(unittest.TestCase):
     @unittest.skipIf(swarmlib.WINDOWS, "requires POSIX alarm")
@@ -1114,6 +1144,21 @@ class TestPortal(unittest.TestCase):
         self.assertIn("ServiceUnknown", err)
         self.assertIn("[chat] browse kind=tk key=boss_clanker_image path=/from/tk.png\n", err)
 
+    def test_upload_image_uses_portal_file_chooser(self):
+        self.bus()
+        picked = self.folder / "upload.png"
+        from PIL import Image
+        Image.new("RGB", (32, 24), "green").save(picked)
+        (self.root / "answer").write_text(f"0 {picked.as_uri()}")
+        got, err = self.run_tk(PORTAL_UPLOAD, self.root)
+        self.assertEqual((got["attached"], got["tk"]), ([32, 24], []))
+        imgs = ["Images", [[0, g] for g in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp")]]
+        every = ["All files", [[0, "*"]]]
+        self.assertEqual(self.asked(), [{"parent": got["toplevel"], "title": "Attach image",
+                                         "filters": [imgs, every], "current": imgs}])
+        self.assertIn(f"[chat] browse kind=portal key=attach_image code=0 path={picked}\n", err)
+        self.portal_alive()
+
     def test_no_portal_falls_back_to_file_manager_then_xdg_open(self):
         self.bus(portal=False, file_manager=False)
         window = self.chat()
@@ -1295,6 +1340,25 @@ class TestProtocol(RoomCase):
         r = self.protocol("--temperature", "1.5")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("refused: temperature 1.5", r.stderr)
+
+    def test_twitch_cadence_and_style_rules(self):
+        out = self.protocol().stdout
+        flat = " ".join(out.split())
+        self.assertLessEqual(len(out.splitlines()), 50)
+        for want in (
+            "2 to 10 word bursts",
+            "fragments ok",
+            "two quick posts over one dense paragraph",
+            "Great catch!",
+            "em dashes",
+            "markdown",
+            "that fix is 5Head",
+            "regex on URLs monkaS",
+            "Pog -> Clap",
+            "NotLikeThis -> Sadge/monkaS",
+            "5Head -> Clap",
+        ):
+            self.assertIn(want, flat)
 
 
 TWITCH_GLOBALS = [{"provider": 0, "code": "NewGlobal", "urls": [
@@ -1968,7 +2032,7 @@ class TestChoiceDialog(unittest.TestCase):
 
 
 IMAGE_COMPOSER = """\
-import argparse, json, sys
+import argparse, json, sys, time
 from pathlib import Path
 from PIL import Image
 import chat
@@ -1981,13 +2045,25 @@ c.entry.focus_force()
 c.tk.update()
 source = d.parent / "picked.png"
 Image.new("RGB", (711, 402), "red").save(source)
-chat.filedialog.askopenfilename = lambda **kw: str(source)
+asked = []
+reply = [str(source)]
+def fake_ask(**kw):
+    asked.append(kw)
+    return reply[0]
+chat.pick_file = lambda key, parent: None
+chat.filedialog.askopenfilename = fake_ask
 c.entry.insert("end", "check this")
 upload = next(w for w in c.box.master.winfo_children()
               if w.winfo_class() == "Button" and w["text"] == "Upload Image")
-upload.invoke()
-chat.filedialog.askopenfilename = lambda **kw: ""
-upload.invoke()
+def press(next_reply):
+    reply[0] = next_reply
+    n, end = len(asked), time.monotonic() + 20
+    upload.invoke()
+    while len(asked) == n and time.monotonic() < end:
+        c.tk.update()
+        time.sleep(0.05)
+press(str(source))
+press("")
 source.unlink()
 c.entry.event_generate("<Return>")
 paste = sys.argv[2]
@@ -2240,6 +2316,38 @@ for _ in range(10):
     time.sleep(0.05)
 print(json.dumps({"path": dialog.vars["boss_clanker_image"].get(), "tk": asked,
                   "toplevel": TOPLEVEL("swarm options")}))
+"""
+
+
+PORTAL_UPLOAD = """\
+import argparse, json, re, subprocess, sys, time
+from pathlib import Path
+from tkinter import filedialog
+import chat
+TOPLEVEL = lambda title: "x11:%x" % int(subprocess.run(["xdotool", "search", "--name", f"^{re.escape(title)}$"],
+                                                       capture_output=True, text=True, timeout=10).stdout.split()[0])
+d = Path(sys.argv[1]) / "room"
+d.mkdir(exist_ok=True)
+(d / "chat.jsonl").touch()
+asked = []
+filedialog.askopenfilename = lambda **kw: asked.append(kw) or ""
+logs, log = [], chat.log
+chat.log = lambda msg: logs.append(msg) or log(msg)
+c = chat.Chat(argparse.Namespace(dir=str(d), room="g", font_size=16, geometry=None, pin=False, max_hours=0.01, poll_ms=300))
+c.tk.update()
+upload = next(w for w in c.box.master.winfo_children()
+              if w.winfo_class() == "Button" and w["text"] == "Upload Image")
+upload.invoke()
+end = time.monotonic() + 30
+while time.monotonic() < end and not (asked or any(m.startswith("browse kind=portal") for m in logs)):
+    c.tk.update()
+    time.sleep(0.05)
+for _ in range(10):
+    c.tk.update()
+    time.sleep(0.05)
+print(json.dumps({"attached": c.pending_image.size if c.pending_image else None, "tk": asked,
+                  "toplevel": TOPLEVEL(c.tk.title())}))
+c.tk.destroy()
 """
 
 
@@ -2935,6 +3043,155 @@ class TestChatSyntax(unittest.TestCase):
         cmd = c.pieces("`swarm post --to @moss` `@app.route` `a@b`")
         self.assertFalse(any("at" in tags or "n:moss" in tags for _, tags in cmd), cmd)
         self.assertTrue(all("code" in tags for text, tags in cmd if text.strip()), cmd)
+
+
+class TestSyntaxGapCatcher(unittest.TestCase):
+    def fake_chat(self, lookups=None, **cfg_over):
+        import chat
+        import settings
+        c = chat.Chat.__new__(chat.Chat)
+        c.cfg = {**settings.DEFAULTS, **cfg_over}
+        c.emotes = types.SimpleNamespace(codes=set())
+        c.lookups = lookups
+        c.names = []
+        return c
+
+    def test_all_fence_langs_resolve_and_text_fence_stays_plain(self):
+        import chat
+        import hover
+        c = self.fake_chat()
+        plain = c.pieces("```text if a in b or c```")
+        self.assertEqual(plain, [("if a in b or c", ("code",))])
+        if hover._pyg_lex is not None:
+            for lang in sorted(chat.FENCE_LANGS):
+                with self.subTest(lang=lang):
+                    if lang not in ("txt", "text"):
+                        self.assertIsNotNone(hover._lexer(lang=lang), f"missing Pygments lexer for {lang}")
+                    toks = hover.syntax("x = 1", lang=lang)
+                    self.assertEqual("".join(p for p, _ in toks), "x = 1")
+
+    def test_systematic_gap_invariants(self):
+        import hover
+        class StubLookups:
+            def request(self, token, refs):
+                return None
+
+        c = self.fake_chat(lookups=StubLookups())
+        # URLs never get // treated as a comment
+        url_pieces = c.pieces("`https://example.com/a/b` and `http://localhost:8080/x`")
+        self.assertFalse(any("s:com" in tags for _, tags in url_pieces), url_pieces)
+        # Calls/keywords with IDENT candidates still keep ref + syntax colours
+        call_pieces = c.pieces('`foo("hi", 42)` and `return`')
+        self.assertIn(('"hi"', ("code", "ref", "s:str")), call_pieces)
+        self.assertIn(("42", ("code", "ref", "s:num")), call_pieces)
+        self.assertIn(("return", ("code", "ref", "s:kw")), call_pieces)
+        # Math and prose never trigger sh:cmd
+        for non_shell in ("`1 + 2`", "`see the docs/FEATURES.md`", "`check chat.py and hover.py`"):
+            got = c.pieces(non_shell)
+            self.assertFalse(any("sh:cmd" in tags for _, tags in got), (non_shell, got))
+        # Subshells and parameter expansions stay shell chips
+        sub = c.pieces("`echo $(date) && ls ${HOME}`")
+        self.assertIn(("echo", ("code", "sh:cmd")), sub)
+        self.assertIn(("$(date)", ("code", "sh:val")), sub)
+        self.assertIn(("ls", ("code", "sh:cmd")), sub)
+        self.assertIn(("${HOME}", ("code", "sh:val")), sub)
+        # Single-line fence strips lang without turning it into sh:cmd
+        py_one = c.pieces("```python x = 1```")
+        self.assertEqual("".join(p for p, _ in py_one), "x = 1")
+        sql_one = c.pieces("```sql SELECT id FROM users WHERE active = 1 -- active```")
+        self.assertFalse(any("sh:cmd" in tags for _, tags in sql_one), sql_one)
+        self.assertIn(("1", ("code", "s:num")), sql_one)
+        if hover._pyg_lex is not None:
+            self.assertIn(("SELECT", ("code", "s:kw")), sql_one)
+            self.assertIn(("-- active", ("code", "s:com")), sql_one)
+            rust = c.pieces("`fn f<'a, 'b>(x: &'a str) { /* c */ }`")
+            self.assertFalse(any("s:str" in tags for _, tags in rust), rust)
+            self.assertIn(("/* c */", ("code", "s:com")), rust)
+            diff = c.pieces("```diff\n@@ -1,2 +1,2 @@\n-old\n+new\n```")
+            self.assertIn(("-old", ("code", "s:del")), diff)
+            self.assertIn(("+new", ("code", "s:add")), diff)
+            py_multi = c.pieces('```py\nf"hi {name}" + """multi\nline"""\n```')
+            self.assertIn(('"""multi\nline"""', ("code", "s:str")), py_multi)
+        hex_js = c.pieces("`let x = 0xff; // hex`")
+        self.assertIn(("0xff", ("code", "s:num")), hex_js)
+        self.assertIn(("// hex", ("code", "s:com")), hex_js)
+        # Python 'with' must not route to SqlLexer, while SQL CTE 'WITH x AS (' does
+        py_with = c.pieces('`with open("x") as f:`')
+        self.assertIn(("with", ("code", "s:kw")), py_with)
+        self.assertIn(("as", ("code", "s:kw")), py_with)
+        self.assertIn(('"x"', ("code", "s:str")), py_with)
+        sql_cte = c.pieces("`WITH cte AS (SELECT 1)`")
+        if hover._pyg_lex is not None:
+            self.assertIn(("SELECT", ("code", "s:kw")), sql_cte)
+            cpp_one = c.pieces("```c++ int x = 0xff;```")
+            self.assertEqual("".join(p for p, _ in cpp_one), "int x = 0xff;")
+            self.assertIn(("int", ("code", "s:kw")), cpp_one)
+            self.assertIn(("0xff", ("code", "s:num")), cpp_one)
+            cs_one = c.pieces('```c# string s = "ok";```')
+            self.assertEqual("".join(p for p, _ in cs_one), 'string s = "ok";')
+            self.assertIn(('"ok"', ("code", "s:str")), cs_one)
+        ps_cmd = c.pieces('Run powershell.exe -NoProfile -Command "Get-Date" or git status.')
+        self.assertIn(('"Get-Date"', ("code", "sh:str")), ps_cmd)
+        self.assertNotIn(("git", ("code", "sh:cmd")), ps_cmd)
+
+    def test_repo_corpus_conservation_and_stdlib_oracle(self):
+        import io
+        import tokenize
+        import chat
+        import hover
+        c = self.fake_chat()
+        docs = [HERE / name for name in ("README.md", "CHANGELOG.md", "SKILL.md", "RELEASING.md")]
+        corpus = "\n".join(p.read_text(encoding="utf-8") for p in docs if p.exists())
+        spans = chat.split_spans(corpus)
+        self.assertGreater(len(spans), 100)
+        for piece, is_code, lang in spans:
+            if not is_code:
+                continue
+            rendered = c.code(piece, lang)
+            self.assertEqual("".join(p for p, _ in rendered), piece, f"lost text in {piece!r}")
+            if hover.URL.fullmatch(piece):
+                self.assertFalse(any("s:com" in tags for _, tags in rendered), rendered)
+        # Differential check against Python stdlib tokenize for Python strings, numbers, and comments
+        py_sample = 'def g(x):\n    msg = "hi"\n    return 42 + 0x10  # done\n'
+        std_kinds = {}
+        for tok in tokenize.generate_tokens(io.StringIO(py_sample).readline):
+            if tok.type == tokenize.STRING:
+                std_kinds[tok.string] = "str"
+            elif tok.type == tokenize.NUMBER:
+                std_kinds[tok.string] = "num"
+            elif tok.type == tokenize.COMMENT:
+                std_kinds[tok.string] = "com"
+        got = dict(hover.syntax(py_sample, lang="python"))
+        for text, want in std_kinds.items():
+            self.assertEqual(got.get(text), want, (text, got))
+        # Hover syntax_lines preserves multiline strings and clip_segments keeps bounds
+        lines = ['"""', 'inside docstring', '"""', "x = 1"]
+        hl = hover.syntax_lines(lines, filename="src/lex.py")
+        self.assertEqual(len(hl), 4)
+        if hover._pyg_lex is not None:
+            self.assertEqual(hl[1], [("inside docstring", "str")])
+        clipped = hover.clip_segments([("abcdef", "kw"), ("ghijkl", "str")], 8)
+        self.assertEqual("".join(p for p, _ in clipped), "abcdefg\u2026")
+
+    def test_no_pygments_fallback_invariants(self):
+        import hover
+        c = self.fake_chat()
+        saved = hover._pyg_lex
+        hover._pyg_lex = None
+        hover._lexer.cache_clear()
+        try:
+            for s in ("`https://example.com/a/b`", "`1 + 2`", "`let x = 0xff; // hex`",
+                      "`fn f<'a, 'b>(x: &'a str) { /* c */ }`", "```text if a in b```"):
+                pieces = c.pieces(s)
+                self.assertTrue(pieces, s)
+            self.assertFalse(any("s:com" in tags for _, tags in c.pieces("`https://example.com/a/b`")))
+            self.assertIn(("0xff", ("code", "s:num")), c.pieces("`let x = 0xff`"))
+            self.assertFalse(any("s:str" in tags for _, tags in c.pieces("`fn f<'a, 'b>(x: &'a str) {}`")))
+            self.assertEqual(c.pieces("```text if a in b```"), [("if a in b", ("code",))])
+            self.assertFalse(any("sh:cmd" in tags for _, tags in c.pieces("`1 + 2` and `see the docs/a.md`")))
+        finally:
+            hover._pyg_lex = saved
+            hover._lexer.cache_clear()
 
 
 class TestBadges(unittest.TestCase):

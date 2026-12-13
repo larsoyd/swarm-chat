@@ -83,6 +83,9 @@ def cmd_post(a):
     refuse_reserved(a.sender)
     if not a.text.strip() and not a.image:
         sys.exit("refused: empty post, give text or --image")
+    err = lib.style_error(a.text)
+    if err:
+        sys.exit(f"refused: {err}")
     lib.post(a.room, a.sender, a.text, a.to, image=a.image)
 
 
