@@ -65,9 +65,17 @@ FENCE_LANGS = frozenset({
 def split_code(text):
     """Split text into (piece, is_code) tuples for fenced, double, and single backtick spans."""
     out, last = [], 0
+
+    def add(piece, is_code):
+        if not is_code and out and not out[-1][1]:
+            out[-1] = (out[-1][0] + piece, False)
+        else:
+            out.append((piece, is_code))
+
     for m in CODE_SPAN.finditer(text):
         if m.start() > last:
-            out.append((text[last:m.start()], False))
+            add(text[last:m.start()], False)
+        code = True
         if m[1] is not None:
             inner = m[1]
             if "\n" in inner:
@@ -81,12 +89,16 @@ def split_code(text):
                     if first in hover.NON_SHELL_KW or first.startswith(("#", "//", "{", "[")):
                         inner = parts[1]
             inner = inner.strip("\n")
+        elif m[2] is not None:
+            inner = m[2]
         else:
-            inner = m[2] if m[2] is not None else m[3]
-        out.append((inner, True))
+            inner = m[3]
+            if re.fullmatch(r"@\w+", inner):
+                code = False
+        add(inner, code)
         last = m.end()
     if last < len(text):
-        out.append((text[last:], False))
+        add(text[last:], False)
     return out
 # tk centres the text inside a line that a tall emote stretches, so inline images centre too
 INLINE = "center"

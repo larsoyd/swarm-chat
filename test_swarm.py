@@ -2770,6 +2770,19 @@ class TestChatSyntax(unittest.TestCase):
         off = self.fake_chat(code_style=False)
         self.assertEqual(off.pieces("`chat.py` and hover.py"), [("`chat.py` and hover.py", ())])
 
+    def test_backticked_lone_mention_renders_as_mention(self):
+        import chat
+        self.assertEqual(chat.split_code("hi `@moss`!"), [("hi @moss!", False)])
+        self.assertEqual(chat.split_code("`` `@moss` `` and ```@moss```"),
+                         [(" `@moss` ", True), (" and ", False), ("@moss", True)])
+        c = self.fake_chat()
+        self.assertEqual(c.pieces("hi `@moss` and `@THE_BOSS`!"),
+                         [("hi ", ()), ("@moss", ("at", "n:moss")), (" and ", ()),
+                          ("@THE_BOSS", ("at", "n:boss")), ("!", ())])
+        cmd = c.pieces("`swarm post --to @moss` `@app.route` `a@b`")
+        self.assertFalse(any("at" in tags or "n:moss" in tags for _, tags in cmd), cmd)
+        self.assertTrue(all("code" in tags for text, tags in cmd if text.strip()), cmd)
+
 
 class TestBadges(unittest.TestCase):
     def test_job_badges(self):
